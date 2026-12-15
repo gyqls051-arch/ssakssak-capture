@@ -158,12 +158,16 @@ class SsakKimchiApp:
         "https://raw.githubusercontent.com/gyqls051-arch/ssakssak-capture/main/version.json"
     )
 
+    _quitting = False
+
     def _update_busy(self) -> bool:
         return (self._recorder.is_active() or self._scroll_controller is not None
                 or self._ocr_worker is not None or self._capture_pending
                 or self._color_active or self._preview.isVisible())
 
     def _on_update_result(self, d: dict) -> None:
+        if self._quitting:
+            return
         kind = d.get("kind")
         if kind in ("new_version", "force_update"):
             self._update_info = d
@@ -171,8 +175,8 @@ class SsakKimchiApp:
                                       sha256=d.get("sha256") or None)
         elif kind == "install_ready":
             if self._update_busy():
-                self._update_client.cancel()
-                QMessageBox.information(None, "업데이트 대기", "녹화·캡처·문자 인식 작업이 끝난 뒤 다음 실행 때 업데이트합니다.")
+                # 녹화 화면에 창이 찍히지 않게, 받아 둔 업데이트는 그대로 두고 작업이 끝나면 묻는다.
+                QTimer.singleShot(3000, lambda: self._on_update_result(d))
                 return
             box = build_install_confirm(self._update_info)
             box.exec()
@@ -829,6 +833,12 @@ class SsakKimchiApp:
             Toast.show_text("내보내기 실패")
 
     def quit(self) -> None:
+        self._quitting = True
+        try:
+            # 작업이 끝나기를 기다리던 업데이트 파일을 치운다. 설치가 시작됐으면 아무 일도 하지 않는다.
+            self._update_client.cancel()
+        except Exception:
+            log.exception("pending update cleanup failed")
         try:
             self._restore_prtsc_on_exit()
         except Exception:

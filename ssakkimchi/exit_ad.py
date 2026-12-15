@@ -65,10 +65,41 @@ AD_BADGE = "추천 도구 · AD"                        # 항상 보이는 광�
 PROMO_URL = "https://www.ssakkimchi.com/promo.json"
 _PROMO_TIMEOUT = 3.0
 _PROMO_MAX_BYTES = 20_000
+_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+_LINK_HOSTS = ("offcut.dev", "www.offcut.dev")
+_IMAGE_HOSTS = ("ssakkimchi.com", "www.ssakkimchi.com")
 
 _remote_banner: dict = {}
 _remote_image_path: Optional[Path] = None
 _promo_started = False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("Banner image redirect refused")
+
+
+def _fetch_remote_image(url: object) -> None:
+    """허용한 호스트의 HTTPS 이미지만 받는다. 이동 응답·큰 파일·오류면 이미지 없이 표시한다."""
+    global _remote_image_path
+    try:
+        if not _is_safe_url(url, _IMAGE_HOSTS):
+            return
+        req = urllib.request.Request(url, headers={"User-Agent": "ssakssak-capture"})
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=_PROMO_TIMEOUT) as resp:
+            img = resp.read(_IMAGE_MAX_BYTES + 1)
+        if len(img) > _IMAGE_MAX_BYTES:
+            return
+        suffix = Path(urlparse(url).path).suffix.lower()
+        if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
+            suffix = ".png"
+        with tempfile.NamedTemporaryFile(prefix="ssak_exit_ad_", suffix=suffix, delete=False) as handle:
+            handle.write(img)
+            tmp = Path(handle.name)
+        atexit.register(lambda: tmp.unlink(missing_ok=True))
+        _remote_image_path = tmp
+    except Exception:
+        return
 
 
 def fetch_remote_banner(app_key: str = "") -> None:
@@ -82,7 +113,7 @@ def fetch_remote_banner(app_key: str = "") -> None:
     _promo_started = True
 
     def _run() -> None:
-        global _remote_banner, _remote_image_path
+        global _remote_banner
         try:
             req = urllib.request.Request(
                 PROMO_URL, headers={"User-Agent": "ssakssak-capture"})
@@ -102,31 +133,6 @@ def fetch_remote_banner(app_key: str = "") -> None:
         except Exception:
             return
 
-    def _fetch_remote_image(url: object) -> None:
-        global _remote_image_path
-        try:
-            if not isinstance(url, str) or not url:
-                return
-            p = urlparse(url)
-            if p.scheme != "https":  # 원격 배너 이미지는 https 만 허용
-                return
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ssakssak-capture"})
-            with urllib.request.urlopen(req, timeout=_PROMO_TIMEOUT) as resp:
-                img = resp.read(5 * 1024 * 1024 + 1)
-            if len(img) > 5 * 1024 * 1024:
-                return
-            suffix = Path(p.path).suffix.lower()
-            if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
-                suffix = ".png"
-            with tempfile.NamedTemporaryFile(prefix="ssak_exit_ad_", suffix=suffix, delete=False) as handle:
-                handle.write(img)
-                tmp = Path(handle.name)
-            atexit.register(lambda: tmp.unlink(missing_ok=True))
-            _remote_image_path = tmp
-        except Exception:
-            return
-
     threading.Thread(target=_run, name="promo-fetch", daemon=True).start()
 
 
@@ -134,18 +140,22 @@ def fetch_remote_banner(app_key: str = "") -> None:
 _OWNERSHIP = re.compile(
     r"자매|형제|계열|패밀리|자회사|모회사|본사|운영사|같은\s*(?:회사|팀|개발|제작)|만든\s*(?:곳|팀|회사)"
     r"|sister|sibling|family|parent\s+company|subsidiary|affiliate", re.IGNORECASE)
-_TEXT_KEYS = ("title", "subtitle", "desc", "button")
+_TEXT_KEYS = ("title", "desc", "button")
 
 
-def is_safe_banner_url(url: object) -> bool:
+def _is_safe_url(url: object, hosts: tuple[str, ...]) -> bool:
     if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in url) or "\\" in url:
         return False
     try:
         p = urlparse(url)
-        return (p.scheme == "https" and p.hostname in ("offcut.dev", "www.offcut.dev")
+        return (p.scheme == "https" and p.hostname in hosts
                 and p.username is None and p.password is None and p.port in (None, 443))
     except ValueError:
         return False
+
+
+def is_safe_banner_url(url: object) -> bool:
+    return _is_safe_url(url, _LINK_HOSTS)
 
 
 def _cfg(key: str, default):
@@ -273,7 +283,7 @@ class ExitAdDialog(QDialog):
         brand.setAlignment(Qt.AlignCenter)
         brand.setStyleSheet("color: #ffffff;")
 
-        tagline = QLabel(_cfg('subtitle', BANNER_SUBTITLE))
+        tagline = QLabel(BANNER_SUBTITLE)  # 원격 subtitle은 쓰지 않는다. 광고 표시는 AD_BADGE가 맡는다.
         tf = QFont()
         tf.setPointSize(13)
         tagline.setFont(tf)

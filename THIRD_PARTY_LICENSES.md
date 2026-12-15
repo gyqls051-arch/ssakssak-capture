@@ -83,7 +83,7 @@
 
 ## 9. FFmpeg
 
-- **라이선스**: **LGPL-3.0-only**. FFmpeg 원본은 LGPL-2.1-or-later이지만 이 빌드는 `--enable-version3`로 만들어져 배포 파일에는 LGPL 3.0이 적용됩니다.
+- **라이선스**: **LGPL-3.0-or-later**. FFmpeg 원본은 LGPL-2.1-or-later이지만 이 빌드는 `--enable-version3`로 만들어져 배포 파일에는 LGPL 3.0 이상이 적용됩니다(`ffmpeg -L` 출력과 같음).
 - **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt` (LGPL 3.0이 GPL 3.0 조항을 참조)
 - **버전**: `n9.1-7-gb19b76de55`
 - **배포 파일**: [FFmpeg-Builds `autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45)의 `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip`

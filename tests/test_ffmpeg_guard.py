@@ -10,6 +10,8 @@ from conftest import ROOT
 
 ENCODERS = " V....D libopenh264          OpenH264\n V....D h264_mf              MF\n"
 LGPL = "ffmpeg version n9.1\nconfiguration: --enable-version3 --enable-libopenh264 --disable-libx264 --disable-libx265\n"
+NOTICE = ("GNU Lesser General Public License as published by\nthe Free Software Foundation; either version 3 of the License, or\n"
+          "(at your option) any later version.\n")
 
 
 def test_lgpl_build_with_disabled_x264_text_is_accepted():
@@ -34,10 +36,24 @@ def test_unreadable_configuration_stops(text):
         guard.check_license_text(text, ENCODERS)
 
 
+def test_build_without_version3_stops():
+    with pytest.raises(guard.FfmpegError, match="version3"):
+        guard.check_license_text(LGPL.replace("--enable-version3 ", ""), ENCODERS)
+
+
+@pytest.mark.parametrize("text", ["", NOTICE.replace("Lesser ", ""), NOTICE.replace("version 3", "version 2.1")])
+def test_license_notice_must_be_lgpl3_or_later(text):
+    guard.check_license_notice(NOTICE)
+    with pytest.raises(guard.FfmpegError):
+        guard.check_license_notice(text)
+
+
 def test_repository_manifest_is_pinned():
     data = guard.load_manifest()
-    assert data["license"] == "LGPL-3.0-only"
+    assert data["license"] == "LGPL-3.0-or-later"
     notice = (ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
+    ffmpeg_notice = notice.split("## 9. FFmpeg")[1].split("\n## ")[0]
+    assert "**LGPL-3.0-or-later**" in ffmpeg_notice and "LGPL-3.0-only" not in ffmpeg_notice
     for value in (data["ffmpegVersion"], data["releaseTag"], data["assetName"], data["zipSha256"],
                   data["binaries"]["ffmpeg.exe"], data["ffmpegSourceUrl"]):
         assert value in notice
@@ -46,6 +62,7 @@ def test_repository_manifest_is_pinned():
 
 
 @pytest.mark.parametrize("key,value", [("releaseTag", "latest"), ("zipSha256", ""),
+                                       ("license", "LGPL-3.0-only"), ("license", "GPL-3.0-or-later"),
                                        ("assetName", "ffmpeg-win64-gpl.zip"),
                                        ("downloadUrl", "https://example.com/ffmpeg.zip")])
 def test_unpinned_manifest_stops(tmp_path, key, value):
@@ -75,7 +92,7 @@ def _setup_download(monkeypatch, exe, *, zip_hash=None):
     manifest["binaries"]["ffmpeg.exe"] = hashlib.sha256(b"MZ good").hexdigest()
     monkeypatch.setattr(guard, "load_manifest", lambda: manifest)
     monkeypatch.setattr(guard.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(payload))
-    monkeypatch.setattr(guard, "_run", lambda path, *args: ENCODERS if "-encoders" in args else LGPL)
+    monkeypatch.setattr(guard, "_run", lambda path, *args: {"-encoders": ENCODERS, "-L": NOTICE}.get(args[-1], LGPL))
 
 
 @pytest.mark.parametrize("exe,zip_hash", [(b"MZ good", "0" * 64), (b"MZ evil", None)])

@@ -27,6 +27,7 @@ FFMPEG_PATH = BIN_DIR / "ffmpeg.exe"
 DIST_ROOT = ROOT / "dist"
 APP_FOLDER_NAME = "싹싹김치 캡처"
 APP_FOLDER = DIST_ROOT / APP_FOLDER_NAME
+BUNDLED_FFMPEG = APP_FOLDER / "_internal" / "bin" / "ffmpeg.exe"
 README_PATH = APP_FOLDER / "README.txt"
 ZIP_PATH = DIST_ROOT / f"{APP_FOLDER_NAME}.zip"
 ISS_PATH = ROOT / "tools" / "installer.iss"
@@ -103,7 +104,7 @@ def run_pyinstaller() -> None:
         sys.stderr.write(proc.stdout)
         raise RuntimeError(f"pyinstaller failed (rc={proc.returncode})")
     # 실제로 배포되는 사본을 한 번 더 확인한다.
-    verify_ffmpeg(APP_FOLDER / "_internal" / "bin" / "ffmpeg.exe")
+    verify_ffmpeg(BUNDLED_FFMPEG)
     log("pyinstaller done")
 
 
@@ -132,6 +133,7 @@ def _find_iscc() -> Optional[Path]:
 
 def build_installer() -> Optional[Path]:
     """Inno Setup으로 단일 파일 인스톨러 빌드. 없으면 안내만 하고 skip."""
+    verify_ffmpeg(BUNDLED_FFMPEG)
     iscc = _find_iscc()
     if iscc is None:
         log("Inno Setup 없음 — 인스톨러 skip.")
@@ -162,6 +164,8 @@ def build_installer() -> Optional[Path]:
 
 
 def zip_bundle() -> None:
+    # --bundle-only도 이 길을 지난다. 배포되는 사본이 다르면 ZIP을 만들지 않는다.
+    verify_ffmpeg(BUNDLED_FFMPEG)
     if ZIP_PATH.exists():
         ZIP_PATH.unlink()
     log(f"zipping → {ZIP_PATH.name} (이거 좀 걸려요)...")
