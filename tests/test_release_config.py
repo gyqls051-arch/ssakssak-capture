@@ -24,6 +24,11 @@ def test_unsigned_build_is_draft_and_never_announced():
     assert "if ($env:SIGNED -ne 'true')" in steps["Publish release"] and "--draft" in steps["Publish release"]
 
 
+def test_workflow_forces_utf8_encoding():
+    assert 'PYTHONUTF8: "1"' in WORKFLOW
+    assert 'PYTHONIOENCODING: "utf-8"' in WORKFLOW
+
+
 def test_requirements_are_pinned():
     lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     for line in lines:

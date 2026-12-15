@@ -88,6 +88,20 @@ README_TEMPLATE = """싹싹김치 캡처 - 사용 안내
 """
 
 
+def _configure_stdio() -> None:
+    """Windows 영문 로케일(cp1252)에서도 한글/기호 로그가 깨지지 않게 UTF-8로 고정."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
+_configure_stdio()
+
+
 def log(msg: str) -> None:
     print(f"[package] {msg}")
 
@@ -96,9 +110,10 @@ def run_pyinstaller() -> None:
     log("running pyinstaller...")
     cmd = [sys.executable, "-m", "PyInstaller", "build.spec", "--noconfirm", "--clean"]
     creation = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     proc = subprocess.run(
         cmd, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, creationflags=creation,
+        text=True, encoding="utf-8", errors="replace", env=env, creationflags=creation,
     )
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout)
@@ -145,7 +160,7 @@ def build_installer() -> Optional[Path]:
     proc = subprocess.run(
         [str(iscc), "/Q", str(ISS_PATH)],
         cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, creationflags=creation,
+        text=True, encoding="utf-8", errors="replace", creationflags=creation,
     )
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout)
@@ -190,6 +205,7 @@ def sign_artifact(artifact: Path) -> None:
 
 
 def main() -> int:
+    _configure_stdio()
     try:
         if "--prepare-only" in sys.argv:
             ensure_ffmpeg(FFMPEG_PATH, log)
