@@ -1,18 +1,20 @@
 # PyInstaller spec for Ssak Kimchi Capture
 # Build with: pyinstaller build.spec
 #
-# ffmpeg.exe 번들 (선택):
-#   bin/ffmpeg.exe 를 두면 빌드 산출물에 같이 포함됨 (find_ffmpeg가 sys._MEIPASS에서 찾음).
-#   없어도 빌드는 됨 — 그 경우 사용자가 PATH에 ffmpeg 두거나
-#   ~/.ssakkimchi/bin/ffmpeg.exe 에 배치해야 녹화 가능.
+# bin/ffmpeg.exe 는 tools/ffmpeg-manifest.json 에 고정한 LGPL 빌드여야 한다.
+# 없거나 다르거나 GPL 빌드면 여기서 빌드가 멈춘다. 준비는 tools/package.py 가 한다.
 
 import os
+import sys
 
 block_cipher = None
 
 _spec_dir = os.path.dirname(os.path.abspath(SPEC))
 _ffmpeg_local = os.path.join(_spec_dir, 'bin', 'ffmpeg.exe')
-_ffmpeg_binaries = [(_ffmpeg_local, 'bin')] if os.path.isfile(_ffmpeg_local) else []
+sys.path.insert(0, os.path.join(_spec_dir, 'tools'))
+from ffmpeg_guard import verify_ffmpeg
+verify_ffmpeg(_ffmpeg_local)
+_ffmpeg_binaries = [(_ffmpeg_local, 'bin')]
 
 _assets_dir = os.path.join(_spec_dir, 'assets')
 _asset_datas = [(_assets_dir, 'assets')] if os.path.isdir(_assets_dir) else []

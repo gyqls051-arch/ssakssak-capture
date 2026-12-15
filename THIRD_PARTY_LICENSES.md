@@ -1,7 +1,7 @@
 # Third-Party Licenses
 
 싹싹김치 캡처(Ssak Kimchi Capture) 빌드 산출물에는 아래 제3자 소프트웨어가 포함되거나 함께 배포됩니다.
-본 앱의 소스 코드는 [MIT 라이선스](LICENSE)이며, 아래 컴포넌트들은 각자의 라이선스 조건에 따릅니다.
+본 앱은 [싹싹김치 프리웨어 라이선스](LICENSE)로 배포하며, 아래 컴포넌트들은 각자의 라이선스 조건에 따릅니다.
 
 ---
 
@@ -15,9 +15,11 @@
 
 ## 2. PySide6 (Qt for Python)
 
-- **라이선스**: LGPLv3 (with Qt 예외 조항)
+- **라이선스**: LGPL-3.0-only (공급자 표기 `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` 중 LGPL-3.0 선택). 별도의 Qt 예외 조항은 적용하지 않습니다.
+- **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt`
+- **소스 코드**: https://code.qt.io/cgit/pyside/pyside-setup.git/ , https://download.qt.io/official_releases/QtForPython/
 - **출처**: https://www.qt.io/qt-for-python
-- **버전**: ≥ 6.6
+- **버전**: 6.11.1
 - **사용 방식**: PyInstaller가 PySide6 동적 라이브러리(.pyd/.dll)를 번들. 본 앱은 PySide6를 동적으로 import하여 사용 (정적 링크 없음). LGPLv3 의무 사항 준수.
 - **사용자 권리**: 본 앱에 번들된 PySide6/Qt 라이브러리를 다른 호환 버전으로 교체할 수 있습니다. 교체 절차는 PyInstaller 빌드 폴더 내 동일 이름의 `.pyd`/`.dll` 파일을 호환 버전으로 덮어쓰기 하시면 됩니다.
 
@@ -27,7 +29,7 @@
 
 - **라이선스**: MIT
 - **출처**: https://github.com/BoboTiG/python-mss
-- **버전**: ≥ 9.0
+- **버전**: 10.2.0
 - **용도**: 화면 캡처 (스크린샷)
 
 ---
@@ -36,7 +38,8 @@
 
 - **라이선스**: LGPLv3
 - **출처**: https://github.com/moses-palmer/pynput
-- **버전**: ≥ 1.7
+- **버전**: 1.8.2
+- **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt`
 - **용도**: 글로벌 단축키 (Alt+1~9)
 - **사용 방식**: 동적 import. 사용자가 호환 버전으로 교체 가능.
 
@@ -46,7 +49,7 @@
 
 - **라이선스**: MIT-CMU (HPND License)
 - **출처**: https://github.com/python-pillow/Pillow
-- **버전**: ≥ 10.0
+- **버전**: 12.3.0
 - **용도**: 이미지 처리
 
 ---
@@ -55,7 +58,7 @@
 
 - **라이선스**: BSD 3-Clause
 - **출처**: https://numpy.org/
-- **버전**: ≥ 1.24
+- **버전**: 2.4.6
 - **용도**: 픽셀 배열 처리
 
 ---
@@ -64,8 +67,8 @@
 
 - **라이선스**: GPLv2+ (with bootloader 예외 조항 — 빌드 결과물은 영향 받지 않음)
 - **출처**: https://pyinstaller.org/
-- **버전**: ≥ 6.0
-- **포함 방식**: 빌드 도구로만 사용. 사용자에게 배포되는 인스톨러에는 PyInstaller 자체가 포함되지 않으며, 부트로더만 들어갑니다. PyInstaller 부트로더는 명시적 예외 조항(Section 9 of the GPL exception)에 따라 GPL 전파 대상이 아닙니다.
+- **버전**: 6.21.0
+- **포함 방식**: 빌드 도구로만 사용. 사용자에게 배포되는 인스톨러에는 PyInstaller 자체가 포함되지 않으며, 부트로더만 들어갑니다. PyInstaller는 자체 라이선스의 특별 예외로 이 도구로 만든 실행 파일을 원하는 조건으로 배포할 수 있게 허용합니다.
 
 ---
 
@@ -80,19 +83,19 @@
 
 ## 9. FFmpeg
 
-- **라이선스**: **LGPLv2.1+** (BtbN LGPL build, `ffmpeg-master-latest-win64-lgpl`)
-- **출처**: https://github.com/BtbN/FFmpeg-Builds
+- **라이선스**: **LGPL-3.0-only**. FFmpeg 원본은 LGPL-2.1-or-later이지만 이 빌드는 `--enable-version3`로 만들어져 배포 파일에는 LGPL 3.0이 적용됩니다.
+- **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt` (LGPL 3.0이 GPL 3.0 조항을 참조)
+- **버전**: `n9.1-7-gb19b76de55`
+- **배포 파일**: [FFmpeg-Builds `autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45)의 `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip`
+  - ZIP SHA-256: `b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536`
+  - `ffmpeg.exe` SHA-256: `4924d3c588793824472614caa2f081bdf59c76bcec7fd9f2943b5a70858f6722`
+- **대응 소스**: https://github.com/FFmpeg/FFmpeg/commit/b19b76de55
+- **빌드 스크립트**: https://github.com/FFmpeg-Builds/FFmpeg-Builds
 - **공식 사이트**: https://ffmpeg.org/
-- **소스 코드**: https://github.com/FFmpeg/FFmpeg
-- **버전**: master-latest (자동 다운로드, 빌드 시점의 최신)
-- **사용 방식**:
-  - `ffmpeg.exe`는 별도 프로세스로 `subprocess.Popen()`을 통해 호출됩니다.
-  - 본 앱과 FFmpeg는 파일 시스템 + 표준 입출력만으로 통신하며, 정적/동적 링크 관계가 아닙니다.
-- **사용자 권리**: 번들된 `ffmpeg.exe`를 다른 호환 LGPL 빌드로 교체할 수 있습니다.
-  설치 폴더 내 `싹싹김치 캡처/_internal/bin/ffmpeg.exe` (인스톨러 설치 시) 또는 `bin/ffmpeg.exe`를 덮어쓰기 하면 됩니다.
-- **포함된 외부 라이브러리 (LGPL 빌드)**:
-  - libvpx, libvorbis, libopus, libmp3lame, libwebp, libfreetype, libfribidi, libharfbuzz 등
-  - GPL 컴포넌트(libx264, libx265, libxvid, libvidstab 등)는 **포함되지 않음**
+- **사용 방식**: `ffmpeg.exe`를 별도 프로세스로 실행합니다. 앱에 링크하지 않습니다.
+- **사용자 권리**: 설치 폴더의 `_internal/bin/ffmpeg.exe`를 직접 빌드한 호환 파일로 교체할 수 있습니다.
+- **GPL 구성요소**: `libx264`, `libx265`, `libxvid`, `libvidstab`은 꺼져 있습니다(`--disable-*`). 패키징할 때 해시와 구성 옵션을 확인하고 GPL/nonfree 빌드이면 중단합니다.
+- **H.264 인코딩**: GPU 인코더(`h264_nvenc`/`h264_qsv`/`h264_amf`), Windows의 `h264_mf`, `libopenh264`(BSD-2-Clause) 순으로 사용합니다.
 
 ---
 
@@ -114,8 +117,7 @@
 | pynput | 동적 import | ✅ 사용자가 호환 버전 교체 가능 |
 | FFmpeg | 별도 프로세스 (subprocess) | ✅ 사용자가 `ffmpeg.exe` 교체 가능 |
 
-LGPL 라이선스 전문은 각 컴포넌트의 공식 저장소에서 확인 가능합니다:
-- LGPLv2.1: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+LGPL 3.0과 GPL 3.0 전문은 설치 폴더의 `licenses/`에 동봉합니다. 온라인 전문:
 - LGPLv3: https://www.gnu.org/licenses/lgpl-3.0.html
 
 ---

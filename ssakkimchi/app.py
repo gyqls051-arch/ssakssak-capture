@@ -31,6 +31,7 @@ from .system_integration import (
 from .version import VERSION, version_string
 from .update_check import check_for_update
 from .update_bridge import UpdateBridge
+from .update_dialog import build_install_confirm, build_notice
 from .ssak_installer import Client as UpdateClient, Config as UpdateConfig
 
 
@@ -58,6 +59,7 @@ class SsakKimchiApp:
         self._data = load_data()
         self._update_bridge = UpdateBridge(self._on_update_result)
         self._update_installing = False
+        self._update_info: dict = {}
         self._capture_pending = False
         self._update_client = UpdateClient(
             UpdateConfig("ssakssak-capture", "Setup_SsakKimchiCapture_{version}.exe", "inno", "SsakSsak Capture", "싹싹김치 캡처.exe"),
@@ -145,7 +147,7 @@ class SsakKimchiApp:
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
         check_for_update(
             VERSION, self.VERSION_INFO_URL,
-            self._update_bridge.received.emit,
+            self._update_bridge.received.emit, client=self._update_client,
         )
         # 종료 배너의 원격 오버라이드 (promo.json) — 시작 시 미리 받아둔다
         from .exit_ad import fetch_remote_banner
@@ -164,30 +166,39 @@ class SsakKimchiApp:
     def _on_update_result(self, d: dict) -> None:
         kind = d.get("kind")
         if kind in ("new_version", "force_update"):
-            self._update_client.begin(d.get("latest", ""))
+            self._update_info = d
+            self._update_client.begin(d.get("latest", ""), release_tag=d.get("release_tag") or None,
+                                      sha256=d.get("sha256") or None)
         elif kind == "install_ready":
             if self._update_busy():
                 self._update_client.cancel()
                 QMessageBox.information(None, "업데이트 대기", "녹화·캡처·문자 인식 작업이 끝난 뒤 다음 실행 때 업데이트합니다.")
                 return
-            answer = QMessageBox.question(None, "업데이트 준비 완료",
-                "검증된 새 버전으로 업데이트하고 다시 시작할까요?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-            if answer == QMessageBox.Yes:
-                if self._update_busy():
-                    self._update_client.cancel()
-                    return
-                self._update_installing = True
-                if not self._update_client.install():
-                    self._update_installing = False
-            else:
+            box = build_install_confirm(self._update_info)
+            box.exec()
+            if box.clickedButton() is not box.install_button or self._update_busy():
                 self._update_client.cancel()
+                return
+            self._update_installing = True
+            if not self._update_client.install():
+                self._update_installing = False
         elif kind == "install_started":
             self.quit()
-        elif kind == "install_error":
-            self._update_installing = False
-            QMessageBox.information(None, "업데이트 보류", d.get("message", "업데이트하지 못했습니다.") +
-                                    "\n현재 앱은 계속 사용할 수 있습니다.")
+        elif kind in ("manual_update", "install_error", "killswitch"):
+            if kind == "install_error":
+                self._update_installing = False
+            log.info("update notice: kind=%s reason=%s", kind, d.get("reason", ""))
+            self._show_update_notice(d)
+        elif kind == "error":
+            # 시작할 때 자동으로 하는 확인이라 오프라인이면 조용히 넘어간다.
+            log.info("update check failed: %s", d.get("reason", ""))
+
+    def _show_update_notice(self, d: dict) -> None:
+        """녹화·캡처 화면에 안내 창이 끼어들지 않게 작업이 끝난 뒤 보여 준다."""
+        if self._update_busy():
+            QTimer.singleShot(3000, lambda: self._show_update_notice(d))
+            return
+        build_notice(d).exec()
 
     def take_over_prtsc_key(self) -> None:
         """도크 우클릭 메뉴에서 호출. PrtSc를 부분캡처로 바인딩하고 OS 라우팅 끔."""
