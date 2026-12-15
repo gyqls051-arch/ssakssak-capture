@@ -1,6 +1,9 @@
 """--bundle-only가 배포 폴더의 ffmpeg를 다시 확인하고, 다르면 아무것도 만들지 않는지 본다."""
 import hashlib
 import importlib.util
+import os
+import subprocess
+import sys
 import zipfile
 from types import SimpleNamespace
 
@@ -64,3 +67,16 @@ def test_bundle_only_stops_before_any_artifact(package, problem):
     with pytest.raises(guard.FfmpegError):  # 설치 파일 단계도 따로 막는다.
         package.build_installer()
     assert package.iscc == []
+
+
+def test_package_logs_korean_under_cp1252_console():
+    env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252", "PYTHONDONTWRITEBYTECODE": "1"}
+    code = (
+        "import importlib.util, pathlib; "
+        f"spec = importlib.util.spec_from_file_location('ssak_package', r'{ROOT / 'tools' / 'package.py'}'); "
+        "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
+        "mod.log('ffmpeg 다운로드: 테스트 → 완료 — OK')"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert "ffmpeg 다운로드: 테스트 → 완료 — OK".encode("utf-8") in proc.stdout

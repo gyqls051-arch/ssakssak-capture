@@ -1,7 +1,7 @@
 """앱 버전 정보. 새 릴리스마다 VERSION 수정."""
 from __future__ import annotations
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 BUILD_DATE = "2026-12-16"
 
 

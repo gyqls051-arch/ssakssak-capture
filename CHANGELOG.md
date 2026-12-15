@@ -1,5 +1,9 @@
 # 싹싹김치 캡처 — 변경 이력
 
+## v1.0.7 — 2026-12-16
+
+- **CI Windows 영문 로케일 UTF-8 인코딩 수정**: GitHub Actions `windows-latest`(`cp1252`) 환경에서 `tools/package.py`의 한글 로그 출력 및 서브프로세스(`PyInstaller`, `ISCC`) 출력 디코딩이 `UnicodeEncodeError`로 실패하던 문제를 수정했습니다. 표준 입출력 UTF-8 재구성(`errors='replace'`), 서브프로세스 `encoding='utf-8'` 명시, 워크플로 최상위 `PYTHONUTF8`/`PYTHONIOENCODING` 설정을 적용했습니다.
+
 ## v1.0.6 — 2026-12-16
 
 - **번들 ffmpeg 교체**: 배포본에 GPL 구성요소(libx264/libx265)가 든 ffmpeg가 들어가 있던 문제를 바로잡았습니다. 고정된 LGPL-3.0 빌드(`n9.1-7-gb19b76de55`)만 쓰고, 파일 해시나 라이선스가 다르면 빌드가 멈춥니다. ZIP과 설치 파일을 만들기 직전에도 다시 확인합니다. LGPL/GPL 전문도 함께 넣습니다.
