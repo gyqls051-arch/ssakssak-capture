@@ -1,24 +1,24 @@
 """싹싹김치 캡처 — 배포용 패키징 한 방 스크립트.
 
-1) bin/ffmpeg.exe 확보 (이미 있으면 skip / 시스템 PATH에서 복사 / 마지막엔 다운로드)
+1) bin/ffmpeg.exe 확보 (고정된 LGPL 빌드만 허용, SHA-256·라이선스가 다르면 중단)
 2) pyinstaller build.spec 실행
-3) dist/싹싹김치 캡처/ 폴더에 README.txt 한 장 넣기
+3) dist/싹싹김치 캡처/ 폴더에 README.txt와 라이선스 문서 넣기
 4) dist/싹싹김치 캡처.zip 으로 압축
 
 실행: 프로젝트 루트에서 `python tools/package.py`  또는 `package.bat` 더블클릭.
 """
 from __future__ import annotations
 
-import hashlib
-import io
 import os
 import shutil
 import subprocess
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ffmpeg_guard import ensure_ffmpeg, verify_ffmpeg
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +27,7 @@ FFMPEG_PATH = BIN_DIR / "ffmpeg.exe"
 DIST_ROOT = ROOT / "dist"
 APP_FOLDER_NAME = "싹싹김치 캡처"
 APP_FOLDER = DIST_ROOT / APP_FOLDER_NAME
+BUNDLED_FFMPEG = APP_FOLDER / "_internal" / "bin" / "ffmpeg.exe"
 README_PATH = APP_FOLDER / "README.txt"
 ZIP_PATH = DIST_ROOT / f"{APP_FOLDER_NAME}.zip"
 ISS_PATH = ROOT / "tools" / "installer.iss"
@@ -37,39 +38,9 @@ _ISCC_CANDIDATES = [
     Path("C:/Program Files/Inno Setup 6/ISCC.exe"),
 ]
 
-# LGPL 빌드 (NVENC/QSV/AMF HW 인코더 포함, libx264/x265 등 GPL 컴포넌트 제외)
-# 본 앱은 MIT 라이선스이므로 GPL 컴포넌트를 번들하지 않도록 LGPL 빌드를 사용.
-#
-# [무결성 / 재현성]
-# 'latest' 롤링 태그는 매 빌드마다 내용이 바뀌어(=같은 URL인데 바이트가 달라짐)
-# 빌드가 재현되지 않고, 중간자 공격/손상 탐지도 불가능하다. 그래서:
-#   1) 다운로드할 릴리스를 날짜 태그로 고정한다(FFMPEG_RELEASE_TAG).
-#      BtbN/FFmpeg-Builds 는 'autobuild-YYYY-MM-DD-HH-MM' 형식의 불변 태그를 제공.
-#      Releases 페이지에서 원하는 빌드의 태그를 골라 아래 상수에 넣으면 된다.
-#   2) 받은 zip의 SHA256을 알려진 해시와 비교한다(FFMPEG_SHA256).
-#      해시를 모르면 비워 두면 검증을 건너뛰되 경고를 출력한다.
-#
-# ── 해시 채우는 법 ───────────────────────────────────────────────
-#   a) 한 번 그냥 빌드해서 받은 zip의 해시를 확인:
-#        certutil -hashfile <받은zip경로> SHA256        (PowerShell/cmd)
-#      또는 이 스크립트가 다운로드 직후 출력하는 "downloaded sha256: ..." 줄을 본다.
-#   b) 그 값(64자리 16진수)을 FFMPEG_SHA256 에 붙여넣는다.
-#   c) 신뢰성을 더 높이려면 BtbN 릴리스의 *.zip.sha256 자산값과 대조한다.
-# ─────────────────────────────────────────────────────────────────
-#
-# 고정 태그. 'latest' 로 두면 (구버전 호환) 롤링 빌드를 받지만 재현성이 없다.
-# 예: "autobuild-2024-12-01-12-31". 비워 두지 말고 실제 태그로 채우는 것을 권장.
-FFMPEG_RELEASE_TAG = "latest"
-
-# 위 태그로 받은 zip의 기대 SHA256 (소문자 64hex). 비우면 검증 skip(경고 출력).
-# 'latest' 태그를 쓰는 동안에는 내용이 계속 바뀌므로 해시 고정이 사실상 불가능 →
-# 재현 가능한 검증을 원하면 반드시 FFMPEG_RELEASE_TAG 를 날짜 태그로 고정할 것.
-FFMPEG_SHA256 = ""
-
-FFMPEG_RELEASE_URL = (
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/"
-    f"{FFMPEG_RELEASE_TAG}/ffmpeg-master-latest-win64-lgpl.zip"
-)
+# 앱은 싹싹김치 프리웨어 라이선스로 배포한다(LICENSE). GPL 구성요소를 번들하지 않도록
+# ffmpeg는 tools/ffmpeg-manifest.json에 고정한 LGPL-3.0 빌드만 쓴다. 검사는 ffmpeg_guard.py.
+LICENSE_FILES = ("LICENSE", "THIRD_PARTY_LICENSES.md", "licenses")
 
 
 README_TEMPLATE = """싹싹김치 캡처 - 사용 안내
@@ -121,62 +92,6 @@ def log(msg: str) -> None:
     print(f"[package] {msg}")
 
 
-def ensure_ffmpeg() -> None:
-    """bin/ffmpeg.exe 확보.
-
-    배포물에는 반드시 LGPL 빌드만 포함되어야 한다 (앱이 MIT이므로 GPL 컴포넌트 번들 시
-    라이선스 전파 위험). 따라서 시스템 PATH의 ffmpeg는 복사하지 않고,
-    오직 BtbN LGPL 빌드만 다운로드해서 사용.
-
-    이미 bin/ffmpeg.exe가 있다면 사용자가 직접 두었거나 이전 다운로드 결과라고 보고 재사용.
-    GPL 빌드를 모르고 두었을 수 있으므로 빌드 직전에 라이선스 확인 권장.
-    """
-    BIN_DIR.mkdir(parents=True, exist_ok=True)
-    if FFMPEG_PATH.is_file() and FFMPEG_PATH.stat().st_size > 1_000_000:
-        log(f"ffmpeg already at {FFMPEG_PATH}")
-        log("  → LGPL 빌드인지 확인하려면: ffmpeg -version | findstr enable-gpl")
-        log("  → 'enable-gpl' 옵션이 보이면 GPL 빌드입니다. 삭제 후 다시 실행하면 LGPL 빌드를 새로 받습니다.")
-        return
-
-    log(f"downloading ffmpeg LGPL build (~80MB)...")
-    log(f"  release tag: {FFMPEG_RELEASE_TAG}")
-    log(f"  source: {FFMPEG_RELEASE_URL}")
-    if FFMPEG_RELEASE_TAG == "latest":
-        log("  ⚠ 경고: 'latest' 롤링 태그 사용 중 — 재현 불가/해시 고정 불가.")
-        log("    재현 가능한 빌드를 원하면 package.py 의 FFMPEG_RELEASE_TAG 를")
-        log("    날짜 태그(autobuild-YYYY-MM-DD-HH-MM)로 고정하세요.")
-    with urllib.request.urlopen(FFMPEG_RELEASE_URL, timeout=180) as resp:
-        data = resp.read()
-    log(f"downloaded {len(data)/1024/1024:.1f} MB")
-
-    actual_sha = hashlib.sha256(data).hexdigest()
-    log(f"downloaded sha256: {actual_sha}")
-    expected = (FFMPEG_SHA256 or "").strip().lower()
-    if expected:
-        if actual_sha != expected:
-            raise RuntimeError(
-                "ffmpeg zip SHA256 불일치 — 손상/변조 의심으로 중단.\n"
-                f"  expected: {expected}\n"
-                f"  actual:   {actual_sha}\n"
-                "  의도된 빌드 교체라면 package.py 의 FFMPEG_SHA256 을 갱신하세요."
-            )
-        log("  ✓ SHA256 검증 통과")
-    else:
-        log("  ⚠ FFMPEG_SHA256 미설정 — 무결성 검증 건너뜀.")
-        log("    위 'downloaded sha256' 값을 package.py 의 FFMPEG_SHA256 에 넣으면")
-        log("    다음 빌드부터 자동 검증됩니다.")
-
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        ff_member = next(
-            (n for n in zf.namelist() if n.endswith("/bin/ffmpeg.exe")), None
-        )
-        if ff_member is None:
-            raise RuntimeError("ffmpeg.exe not found inside release zip")
-        with zf.open(ff_member) as src, open(FFMPEG_PATH, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-    log(f"extracted LGPL build to {FFMPEG_PATH}")
-
-
 def run_pyinstaller() -> None:
     log("running pyinstaller...")
     cmd = [sys.executable, "-m", "PyInstaller", "build.spec", "--noconfirm", "--clean"]
@@ -188,6 +103,8 @@ def run_pyinstaller() -> None:
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout)
         raise RuntimeError(f"pyinstaller failed (rc={proc.returncode})")
+    # 실제로 배포되는 사본을 한 번 더 확인한다.
+    verify_ffmpeg(BUNDLED_FFMPEG)
     log("pyinstaller done")
 
 
@@ -195,7 +112,13 @@ def write_readme() -> None:
     if not APP_FOLDER.is_dir():
         raise RuntimeError(f"build folder missing: {APP_FOLDER}")
     README_PATH.write_text(README_TEMPLATE, encoding="utf-8")
-    log(f"wrote {README_PATH.name}")
+    for name in LICENSE_FILES:
+        source, target = ROOT / name, APP_FOLDER / name
+        if source.is_dir():
+            shutil.copytree(source, target, dirs_exist_ok=True)
+        else:
+            shutil.copy2(source, target)
+    log(f"wrote {README_PATH.name} + 라이선스 문서")
 
 
 def _find_iscc() -> Optional[Path]:
@@ -210,6 +133,7 @@ def _find_iscc() -> Optional[Path]:
 
 def build_installer() -> Optional[Path]:
     """Inno Setup으로 단일 파일 인스톨러 빌드. 없으면 안내만 하고 skip."""
+    verify_ffmpeg(BUNDLED_FFMPEG)
     iscc = _find_iscc()
     if iscc is None:
         log("Inno Setup 없음 — 인스톨러 skip.")
@@ -227,13 +151,10 @@ def build_installer() -> Optional[Path]:
         sys.stderr.write(proc.stdout)
         log(f"ISCC failed (rc={proc.returncode}) — 인스톨러 skip.")
         return None
-    # 옛 버전 exe가 dist에 남아 있을 수 있으므로 '가장 최근 것'을 집는다
-    setups = sorted(
-        DIST_ROOT.glob("Setup_SsakKimchiCapture_*.exe"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    setup = setups[0] if setups else None
+    sys.path.insert(0, str(ROOT))
+    from ssakkimchi.version import VERSION
+    expected = DIST_ROOT / f"Setup_SsakKimchiCapture_{VERSION}.exe"
+    setup = expected if expected.is_file() else None
     if setup is None:
         log("Setup_*.exe 못 찾음.")
         return None
@@ -243,6 +164,8 @@ def build_installer() -> Optional[Path]:
 
 
 def zip_bundle() -> None:
+    # --bundle-only도 이 길을 지난다. 배포되는 사본이 다르면 ZIP을 만들지 않는다.
+    verify_ffmpeg(BUNDLED_FFMPEG)
     if ZIP_PATH.exists():
         ZIP_PATH.unlink()
     log(f"zipping → {ZIP_PATH.name} (이거 좀 걸려요)...")
@@ -256,13 +179,39 @@ def zip_bundle() -> None:
     log(f"zip ready: {ZIP_PATH} ({size_mb:.1f} MB)")
 
 
+def sign_artifact(artifact: Path) -> None:
+    sys.path.insert(0, str(ROOT))
+    from ssakkimchi.ssak_installer import system_powershell
+    from ssakkimchi.version import VERSION
+    subprocess.run([system_powershell(), "-NoProfile", "-NonInteractive", "-File",
+                    str(ROOT / "tools" / "sign_release.ps1"), "-Artifact",
+                    str(artifact.relative_to(ROOT)), "-Product", "SsakSsak Capture",
+                    "-Version", VERSION], cwd=str(ROOT), check=True)
+
+
 def main() -> int:
     try:
-        ensure_ffmpeg()
+        if "--prepare-only" in sys.argv:
+            ensure_ffmpeg(FFMPEG_PATH, log)
+            run_pyinstaller()
+            write_readme()
+            return 0
+        if "--bundle-only" in sys.argv:
+            zip_bundle()
+            if build_installer() is None:
+                raise RuntimeError("Release installer is required")
+            return 0
+        ensure_ffmpeg(FFMPEG_PATH, log)
         run_pyinstaller()
+        if os.environ.get("SSAK_RELEASE_BUILD") == "1":
+            sign_artifact(APP_FOLDER / "싹싹김치 캡처.exe")
         write_readme()
         zip_bundle()
         installer = build_installer()
+        if os.environ.get("SSAK_RELEASE_BUILD") == "1":
+            if installer is None:
+                raise RuntimeError("Signed release requires the installer")
+            sign_artifact(installer)
     except Exception as exc:
         log(f"FAILED: {exc}")
         return 1

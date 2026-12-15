@@ -1,7 +1,11 @@
-PySide6>=6.6
-mss>=9.0
-pynput>=1.7
-Pillow>=10.0
-numpy>=1.24
-pyinstaller>=6.0
-winsdk>=1.0; sys_platform == "win32"
+# 2026-12-16 고정: Python 3.12 / win_amd64 휠로 설치 가능함을 확인한 버전.
+# 올릴 때는 테스트와 패키징을 다시 확인하고 한 줄씩 바꾼다.
+PySide6==6.11.1
+mss==10.2.0
+pynput==1.8.2
+Pillow==12.3.0
+numpy==2.4.6
+pyinstaller==6.21.0
+pyinstaller-hooks-contrib==2026.6
+# 정식 1.0이 없고 베타만 있어 ">=1.0"으로는 설치되지 않는다.
+winsdk==1.0.0b10; sys_platform == "win32"

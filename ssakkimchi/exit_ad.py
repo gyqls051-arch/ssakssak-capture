@@ -1,6 +1,6 @@
 """앱 종료 시 뜨는 팝업 배너 다이얼로그.
 
-기본값은 자매 제품 OFFCUT STUDIO 홍보 배너입니다.
+기본값은 OFFCUT STUDIO 추천 배너입니다. 광고임을 알리는 "추천 도구 · AD" 표시는 항상 붙습니다.
 배너를 바꾸려면 아래 ★배너 설정★ 블록만 고치면 됩니다 (코드 수정 불필요).
 
 - assets/<BANNER_IMAGE> 이미지가 있으면 그 이미지를 배너로 표시 (클릭 시 BANNER_URL 열림).
@@ -10,7 +10,9 @@
 """
 from __future__ import annotations
 
+import atexit
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -41,7 +43,7 @@ BANNER_ENABLED = True
 BANNER_IMAGE = "exit_ad.png"
 
 # 배너 또는 [방문] 버튼 클릭 시 열 주소. 빈 문자열("")이면 클릭/버튼 비활성.
-BANNER_URL = "https://offcut.app"
+BANNER_URL = "https://www.offcut.dev/"
 
 # ── 텍스트 카드(이미지 없을 때 fallback)용 문구 ──
 BANNER_WINDOW_TITLE = "OFFCUT STUDIO"            # 창 제목
@@ -53,6 +55,7 @@ BANNER_DESC = (                                  # 설명 (\n 으로 줄바꿈)
 )
 BANNER_BUTTON = "OFFCUT STUDIO 보러가기 →"        # 방문 버튼 문구
 BANNER_ACCENT = "#4f46e5"                         # 버튼/포인트 색 (hex)
+AD_BADGE = "추천 도구 · AD"                        # 항상 보이는 광고 표시
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── 원격 배너 오버라이드 ──
@@ -62,10 +65,41 @@ BANNER_ACCENT = "#4f46e5"                         # 버튼/포인트 색 (hex)
 PROMO_URL = "https://www.ssakkimchi.com/promo.json"
 _PROMO_TIMEOUT = 3.0
 _PROMO_MAX_BYTES = 20_000
+_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+_LINK_HOSTS = ("offcut.dev", "www.offcut.dev")
+_IMAGE_HOSTS = ("ssakkimchi.com", "www.ssakkimchi.com")
 
 _remote_banner: dict = {}
 _remote_image_path: Optional[Path] = None
 _promo_started = False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("Banner image redirect refused")
+
+
+def _fetch_remote_image(url: object) -> None:
+    """허용한 호스트의 HTTPS 이미지만 받는다. 이동 응답·큰 파일·오류면 이미지 없이 표시한다."""
+    global _remote_image_path
+    try:
+        if not _is_safe_url(url, _IMAGE_HOSTS):
+            return
+        req = urllib.request.Request(url, headers={"User-Agent": "ssakssak-capture"})
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=_PROMO_TIMEOUT) as resp:
+            img = resp.read(_IMAGE_MAX_BYTES + 1)
+        if len(img) > _IMAGE_MAX_BYTES:
+            return
+        suffix = Path(urlparse(url).path).suffix.lower()
+        if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
+            suffix = ".png"
+        with tempfile.NamedTemporaryFile(prefix="ssak_exit_ad_", suffix=suffix, delete=False) as handle:
+            handle.write(img)
+            tmp = Path(handle.name)
+        atexit.register(lambda: tmp.unlink(missing_ok=True))
+        _remote_image_path = tmp
+    except Exception:
+        return
 
 
 def fetch_remote_banner(app_key: str = "") -> None:
@@ -79,7 +113,7 @@ def fetch_remote_banner(app_key: str = "") -> None:
     _promo_started = True
 
     def _run() -> None:
-        global _remote_banner, _remote_image_path
+        global _remote_banner
         try:
             req = urllib.request.Request(
                 PROMO_URL, headers={"User-Agent": "ssakssak-capture"})
@@ -99,36 +133,43 @@ def fetch_remote_banner(app_key: str = "") -> None:
         except Exception:
             return
 
-    def _fetch_remote_image(url: object) -> None:
-        global _remote_image_path
-        try:
-            if not isinstance(url, str) or not url:
-                return
-            p = urlparse(url)
-            if p.scheme != "https":  # 원격 배너 이미지는 https 만 허용
-                return
-            req = urllib.request.Request(
-                url, headers={"User-Agent": "ssakssak-capture"})
-            with urllib.request.urlopen(req, timeout=_PROMO_TIMEOUT) as resp:
-                img = resp.read(5 * 1024 * 1024 + 1)
-            if len(img) > 5 * 1024 * 1024:
-                return
-            suffix = Path(p.path).suffix.lower()
-            if suffix not in (".png", ".jpg", ".jpeg", ".webp"):
-                suffix = ".png"
-            tmp = Path(tempfile.gettempdir()) / f"ssak_exit_ad{suffix}"
-            tmp.write_bytes(img)
-            _remote_image_path = tmp
-        except Exception:
-            return
-
     threading.Thread(target=_run, name="promo-fetch", daemon=True).start()
 
 
+# 원격 문구가 두 브랜드의 소유 관계를 드러내면 쓰지 않는다.
+_OWNERSHIP = re.compile(
+    r"자매|형제|계열|패밀리|자회사|모회사|본사|운영사|같은\s*(?:회사|팀|개발|제작)|만든\s*(?:곳|팀|회사)"
+    r"|sister|sibling|family|parent\s+company|subsidiary|affiliate", re.IGNORECASE)
+_TEXT_KEYS = ("title", "desc", "button")
+
+
+def _is_safe_url(url: object, hosts: tuple[str, ...]) -> bool:
+    if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in url) or "\\" in url:
+        return False
+    try:
+        p = urlparse(url)
+        return (p.scheme == "https" and p.hostname in hosts
+                and p.username is None and p.password is None and p.port in (None, 443))
+    except ValueError:
+        return False
+
+
+def is_safe_banner_url(url: object) -> bool:
+    return _is_safe_url(url, _LINK_HOSTS)
+
+
 def _cfg(key: str, default):
-    """원격 promo.json 값이 있으면 그것을, 없으면 내장 기본값을 반환."""
+    """원격 promo.json 값이 올바르면 그것을, 없거나 잘못됐으면 내장 기본값을 반환."""
     v = _remote_banner.get(key)
-    if v is None or v == "":
+    if key == "enabled":
+        return v if isinstance(v, bool) else default
+    if not isinstance(v, str) or not v.strip():
+        return default
+    if key == "url" and not is_safe_banner_url(v):
+        return default
+    if key == "accent" and not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+        return default
+    if key in _TEXT_KEYS and _OWNERSHIP.search(v):
         return default
     return v
 
@@ -185,6 +226,11 @@ class ExitAdDialog(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        badge = QLabel(AD_BADGE)
+        badge.setObjectName("AdBadge")
+        badge.setStyleSheet("background: #ffffff; color: #4a5568; padding: 8px 16px; font-size: 12px;")
+        root.addWidget(badge)
+
         ad_image = _find_ad_image()
         if ad_image is not None:
             self._build_image_section(root, ad_image)
@@ -237,7 +283,7 @@ class ExitAdDialog(QDialog):
         brand.setAlignment(Qt.AlignCenter)
         brand.setStyleSheet("color: #ffffff;")
 
-        tagline = QLabel(_cfg('subtitle', BANNER_SUBTITLE))
+        tagline = QLabel(BANNER_SUBTITLE)  # 원격 subtitle은 쓰지 않는다. 광고 표시는 AD_BADGE가 맡는다.
         tf = QFont()
         tf.setPointSize(13)
         tagline.setFont(tf)
@@ -247,6 +293,10 @@ class ExitAdDialog(QDialog):
         desc = QLabel(_cfg('desc', BANNER_DESC))
         desc.setAlignment(Qt.AlignCenter)
         desc.setStyleSheet("color: #cbd5e0; margin-top: 18px; line-height: 1.6;")
+
+        for label in (brand, tagline, desc):
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
 
         cl.addWidget(brand)
         cl.addSpacing(6)
@@ -276,6 +326,8 @@ class ExitAdDialog(QDialog):
             """
         )
         close_btn.clicked.connect(self.accept)
+        close_btn.setDefault(True)
+        close_btn.setFocus()
 
         rl.addStretch()
         rl.addWidget(close_btn)
@@ -283,7 +335,7 @@ class ExitAdDialog(QDialog):
         if _cfg('url', BANNER_URL):
             visit_btn = QPushButton(_cfg('button', BANNER_BUTTON))
             visit_btn.setCursor(Qt.PointingHandCursor)
-            visit_btn.setDefault(True)
+            visit_btn.setAutoDefault(False)
             visit_btn.setStyleSheet(
                 f"""
                 QPushButton {{
@@ -302,6 +354,6 @@ class ExitAdDialog(QDialog):
 
     def _open_link(self) -> None:
         u = _cfg('url', BANNER_URL)
-        if u:
+        if is_safe_banner_url(u):
             QDesktopServices.openUrl(QUrl(u))
         self.accept()
