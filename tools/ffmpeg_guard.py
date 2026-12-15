@@ -17,6 +17,7 @@ from pathlib import Path
 
 MANIFEST_PATH = Path(__file__).resolve().parent / "ffmpeg-manifest.json"
 MAX_ZIP_BYTES = 400 * 1024 * 1024
+LICENSE_ID = "LGPL-3.0-or-later"
 FORBIDDEN_FLAGS = ("--enable-gpl", "--enable-nonfree", "--enable-libx264", "--enable-libx265")
 FORBIDDEN_ENCODERS = ("libx264", "libx265")
 
@@ -35,6 +36,8 @@ def load_manifest(path: Path = MANIFEST_PATH) -> dict:
     expected = f"https://github.com/{data.get('repository')}/releases/download/{tag}/{asset}"
     if data.get("downloadUrl") != expected:
         raise FfmpegError("downloadUrl이 저장소·태그·자산명과 맞지 않습니다.")
+    if data.get("license") != LICENSE_ID:
+        raise FfmpegError(f"라이선스 표기가 {LICENSE_ID}가 아닙니다: {data.get('license')!r}")
     for value in (data.get("zipSha256"), data.get("binaries", {}).get("ffmpeg.exe")):
         if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
             raise FfmpegError("ffmpeg SHA-256이 비어 있거나 올바르지 않습니다.")
@@ -78,8 +81,18 @@ def check_license_text(version_output: str, encoders_output: str) -> None:
     found += [name for name in names if name.startswith(FORBIDDEN_ENCODERS)]
     if found:
         raise FfmpegError("GPL/nonfree ffmpeg는 배포할 수 없습니다: " + ", ".join(sorted(found)))
+    if "--enable-version3" not in flags:
+        raise FfmpegError("--enable-version3가 없어 LGPL 3.0 빌드로 확인할 수 없습니다.")
     if "libopenh264" not in names:
         raise FfmpegError("소프트웨어 H.264 인코더(libopenh264)가 없는 ffmpeg입니다.")
+
+
+def check_license_notice(license_output: str) -> None:
+    """-L 출력이 고지 문서의 LICENSE_ID(LGPL 3.0 이상)와 같은지 확인한다."""
+    text = " ".join(license_output.split())
+    if ("GNU Lesser General Public License" not in text
+            or "either version 3 of the License, or (at your option) any later version" not in text):
+        raise FfmpegError(f"ffmpeg -L 출력이 {LICENSE_ID}와 맞지 않습니다.")
 
 
 def verify_ffmpeg(path: Path, manifest: dict | None = None) -> None:
@@ -92,6 +105,7 @@ def verify_ffmpeg(path: Path, manifest: dict | None = None) -> None:
     if actual != expected:
         raise FfmpegError(f"ffmpeg.exe SHA-256 불일치\n  expected: {expected}\n  actual:   {actual}")
     check_license_text(_run(path, "-version"), _run(path, "-hide_banner", "-encoders"))
+    check_license_notice(_run(path, "-hide_banner", "-L"))
 
 
 def _download(url: str, target: Path) -> None:

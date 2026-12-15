@@ -1,3 +1,8 @@
+import io
+import urllib.request
+import urllib.response
+from email.message import Message
+
 import pytest
 from PySide6.QtWidgets import QLabel, QPushButton
 
@@ -24,7 +29,7 @@ def test_ownership_text_from_live_promo_is_not_shown(banner):
     assert "프리미어 프로 컷편집 가속기" in texts
 
 
-@pytest.mark.parametrize("key", ["title", "subtitle", "desc", "button"])
+@pytest.mark.parametrize("key", ["title", "desc", "button"])
 @pytest.mark.parametrize("text", ["싹싹김치 패밀리", "같은 팀이 만든 앱", "our sister brand"])
 def test_ownership_text_falls_back_in_every_field(banner, key, text):
     banner(**{key: text})
@@ -55,3 +60,60 @@ def test_wrong_types_do_not_break_dialog(banner):
     assert exit_ad._cfg("enabled", True) is True
     banner(enabled=False)
     assert exit_ad._cfg("enabled", True) is False
+
+
+def test_remote_subtitle_is_always_ignored(banner):
+    banner(subtitle="싹싹김치가 만든 브랜드")
+    texts = [label.text() for label in exit_ad.ExitAdDialog().findChildren(QLabel)]
+    assert "싹싹김치가 만든 브랜드" not in texts
+    assert exit_ad.BANNER_SUBTITLE in texts and exit_ad.AD_BADGE in texts
+
+
+@pytest.fixture
+def https(monkeypatch):
+    """실제 opener를 쓰되 네트워크 대신 정해 둔 응답을 돌려준다."""
+    calls, reply = [], {"status": 200, "body": b"image", "location": ""}
+
+    def https_open(self, req):
+        calls.append((req.full_url, req.timeout))
+        headers = Message()
+        if reply["location"]:
+            headers["Location"] = reply["location"]
+        resp = urllib.response.addinfourl(io.BytesIO(reply["body"]), headers, req.full_url, reply["status"])
+        resp.msg = ""
+        return resp
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    monkeypatch.setattr(exit_ad, "_remote_image_path", None)
+    return calls, reply
+
+
+@pytest.mark.parametrize("host", ["ssakkimchi.com", "www.ssakkimchi.com"])
+def test_image_from_allowed_host_is_used(https, host):
+    exit_ad._fetch_remote_image(f"https://{host}/ad.webp")
+    assert https[0] == [(f"https://{host}/ad.webp", exit_ad._PROMO_TIMEOUT)]
+    assert exit_ad._remote_image_path.suffix == ".webp"
+    assert exit_ad._remote_image_path.read_bytes() == b"image"
+
+
+@pytest.mark.parametrize("url", ["https://elsewhere.example/image.png", "http://www.ssakkimchi.com/a.png",
+                                 "https://ssakkimchi.com.evil.com/a.png", "https://www.offcut.dev/a.png",
+                                 "https://user@ssakkimchi.com/a.png", "https://ssakkimchi.com:8443/a.png",
+                                 "file:///C:/a.png", "", None])
+def test_image_from_other_place_is_never_requested(https, url):
+    exit_ad._fetch_remote_image(url)
+    assert https[0] == [] and exit_ad._remote_image_path is None
+
+
+@pytest.mark.parametrize("target", ["https://elsewhere.example/a.png", "https://ssakkimchi.com/b.png"])
+def test_image_redirect_is_refused(https, target):
+    calls, reply = https
+    reply.update(status=302, location=target)
+    exit_ad._fetch_remote_image("https://www.ssakkimchi.com/a.png")
+    assert len(calls) == 1 and exit_ad._remote_image_path is None
+
+
+def test_oversized_image_is_refused(https, monkeypatch):
+    monkeypatch.setattr(exit_ad, "_IMAGE_MAX_BYTES", 4)
+    exit_ad._fetch_remote_image("https://www.ssakkimchi.com/a.png")
+    assert len(https[0]) == 1 and exit_ad._remote_image_path is None

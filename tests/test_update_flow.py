@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from PySide6.QtWidgets import QMessageBox
 
@@ -103,6 +105,37 @@ def test_notice_waits_until_recording_ends(app, shown, monkeypatch):
     app.busy = False
     later.pop()()
     assert len(shown) == 1
+
+
+def test_ready_update_waits_until_recording_ends(app, shown, monkeypatch):
+    later = []
+    monkeypatch.setattr(app_module.QTimer, "singleShot", lambda _ms, call: later.append(call))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: pytest.fail("modal during recording"))
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self.install_button)
+    app.busy = True
+    app._on_update_result({"kind": "install_ready"})
+    later.pop()()
+    assert shown == [] and len(later) == 1 and app._update_client.calls == []
+    app.busy = False
+    later.pop()()
+    assert len(shown) == 1 and later == []
+    assert app._update_client.calls == [("install",)]
+
+
+def test_quit_discards_waiting_update_without_modal(app, shown, monkeypatch):
+    later = []
+    monkeypatch.setattr(app_module.QTimer, "singleShot", lambda _ms, call: later.append(call))
+    monkeypatch.setattr(app_module.QApplication, "quit", lambda: None)
+    for name in ("_restore_prtsc_on_exit", "_detach_ocr_worker", "_show_exit_ad"):
+        monkeypatch.setattr(SsakKimchiApp, name, lambda self: None)
+    app._hotkeys = SimpleNamespace(stop=lambda: None)
+    app._tray = SimpleNamespace(hide=lambda: None)
+    app.busy = True
+    app._on_update_result({"kind": "install_ready"})
+    app.quit()
+    app.busy = False
+    later.pop()()
+    assert shown == [] and app._update_client.calls == [("cancel",)]
 
 
 @pytest.mark.parametrize("accept,expected", [(True, ("install",)), (False, ("cancel",))])

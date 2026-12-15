@@ -9,8 +9,8 @@
   "ffmpegVersion": "n9.1-7-gb19b76de55",
   "ffmpegSourceCommit": "b19b76de55",
   "ffmpegSourceUrl": "https://github.com/FFmpeg/FFmpeg/commit/b19b76de55",
-  "license": "LGPL-3.0-only",
-  "licenseNote": "FFmpeg source is LGPL-2.1-or-later; this win64-lgpl binary is compiled with --enable-version3 (no --enable-gpl), so the distributed binary is governed by GNU LGPL v3.0 (LICENSE.txt).",
+  "license": "LGPL-3.0-or-later",
+  "licenseNote": "FFmpeg source is LGPL-2.1-or-later; this win64-lgpl binary is compiled with --enable-version3 (no --enable-gpl), so the distributed binary is governed by GNU LGPL v3.0 or later (LICENSE.txt, ffmpeg -L).",
   "binaries": {
     "ffmpeg.exe": "4924d3c588793824472614caa2f081bdf59c76bcec7fd9f2943b5a70858f6722",
     "ffprobe.exe": "e37e57a0d53700409361302f3559ea75e410786eaaf5962020e90a04dda739d8",
