@@ -1,6 +1,6 @@
 """앱 종료 시 뜨는 팝업 배너 다이얼로그.
 
-기본값은 자매 제품 OFFCUT STUDIO 홍보 배너입니다.
+기본값은 OFFCUT STUDIO 추천 배너입니다. 광고임을 알리는 "추천 도구 · AD" 표시는 항상 붙습니다.
 배너를 바꾸려면 아래 ★배너 설정★ 블록만 고치면 됩니다 (코드 수정 불필요).
 
 - assets/<BANNER_IMAGE> 이미지가 있으면 그 이미지를 배너로 표시 (클릭 시 BANNER_URL 열림).
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -54,6 +55,7 @@ BANNER_DESC = (                                  # 설명 (\n 으로 줄바꿈)
 )
 BANNER_BUTTON = "OFFCUT STUDIO 보러가기 →"        # 방문 버튼 문구
 BANNER_ACCENT = "#4f46e5"                         # 버튼/포인트 색 (hex)
+AD_BADGE = "추천 도구 · AD"                        # 항상 보이는 광고 표시
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ── 원격 배너 오버라이드 ──
@@ -128,14 +130,36 @@ def fetch_remote_banner(app_key: str = "") -> None:
     threading.Thread(target=_run, name="promo-fetch", daemon=True).start()
 
 
+# 원격 문구가 두 브랜드의 소유 관계를 드러내면 쓰지 않는다.
+_OWNERSHIP = re.compile(
+    r"자매|형제|계열|패밀리|자회사|모회사|본사|운영사|같은\s*(?:회사|팀|개발|제작)|만든\s*(?:곳|팀|회사)"
+    r"|sister|sibling|family|parent\s+company|subsidiary|affiliate", re.IGNORECASE)
+_TEXT_KEYS = ("title", "subtitle", "desc", "button")
+
+
+def is_safe_banner_url(url: object) -> bool:
+    if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in url) or "\\" in url:
+        return False
+    try:
+        p = urlparse(url)
+        return (p.scheme == "https" and p.hostname in ("offcut.dev", "www.offcut.dev")
+                and p.username is None and p.password is None and p.port in (None, 443))
+    except ValueError:
+        return False
+
+
 def _cfg(key: str, default):
-    """원격 promo.json 값이 있으면 그것을, 없으면 내장 기본값을 반환."""
+    """원격 promo.json 값이 올바르면 그것을, 없거나 잘못됐으면 내장 기본값을 반환."""
     v = _remote_banner.get(key)
-    # Older deployed promo.json still names the former domain. Keep its link
-    # on the canonical built-in destination until the website config is published.
-    if key == "url" and isinstance(v, str) and v.rstrip("/") == "https://offcut.app":
-        return BANNER_URL
-    if v is None or v == "":
+    if key == "enabled":
+        return v if isinstance(v, bool) else default
+    if not isinstance(v, str) or not v.strip():
+        return default
+    if key == "url" and not is_safe_banner_url(v):
+        return default
+    if key == "accent" and not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
+        return default
+    if key in _TEXT_KEYS and _OWNERSHIP.search(v):
         return default
     return v
 
@@ -191,6 +215,11 @@ class ExitAdDialog(QDialog):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+
+        badge = QLabel(AD_BADGE)
+        badge.setObjectName("AdBadge")
+        badge.setStyleSheet("background: #ffffff; color: #4a5568; padding: 8px 16px; font-size: 12px;")
+        root.addWidget(badge)
 
         ad_image = _find_ad_image()
         if ad_image is not None:
@@ -255,6 +284,10 @@ class ExitAdDialog(QDialog):
         desc.setAlignment(Qt.AlignCenter)
         desc.setStyleSheet("color: #cbd5e0; margin-top: 18px; line-height: 1.6;")
 
+        for label in (brand, tagline, desc):
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+
         cl.addWidget(brand)
         cl.addSpacing(6)
         cl.addWidget(tagline)
@@ -311,12 +344,6 @@ class ExitAdDialog(QDialog):
 
     def _open_link(self) -> None:
         u = _cfg('url', BANNER_URL)
-        try:
-            p = urlparse(u) if isinstance(u, str) else None
-            if (p and p.scheme == "https" and p.hostname in ("offcut.dev", "www.offcut.dev")
-                    and not p.username and not p.password and p.port in (None, 443)
-                    and not any(c.isspace() for c in u)):
-                QDesktopServices.openUrl(QUrl(u))
-        except ValueError:
-            pass
+        if is_safe_banner_url(u):
+            QDesktopServices.openUrl(QUrl(u))
         self.accept()

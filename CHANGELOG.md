@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **번들 ffmpeg 교체**: 배포본에 GPL 구성요소(libx264/libx265)가 든 ffmpeg가 들어가 있던 문제를 바로잡았습니다. 고정된 LGPL-3.0 빌드(`n9.1-7-gb19b76de55`)만 쓰고, 파일 해시나 라이선스가 다르면 빌드가 멈춥니다. LGPL/GPL 전문도 함께 넣습니다.
+- **업데이트 안내**: 자동으로 설치할 수 없을 때 이유를 설명하고 공식 릴리스 페이지를 여는 버튼을 보여 줍니다. 녹화나 캡처 중에는 작업이 끝난 뒤 안내합니다.
+- 종료 배너에 "추천 도구 · AD" 표시를 추가했습니다.
 - `LICENSE`를 MIT에서 싹싹김치 프리웨어 라이선스로 교체 (무료 사용·원본 그대로 전달 허용, 유료 재판매·변조 배포·사칭 금지). 인스톨러 라이선스 화면(LicenseFile)과 설치 폴더 동봉 파일은 다음 빌드부터 자동으로 새 문구 반영
 
 ## v1.0.4 — 2026-07-08
@@ -51,7 +54,7 @@
 - **"오프컷 캡쳐" → "싹싹김치 캡처" 전면 리브랜딩** (`캡쳐`→`캡처` 표준 맞춤법으로 통일).
 - 내부 패키지 `offcut`→`ssakkimchi`, 데이터 폴더 `~/.offcut`→`~/.ssakkimchi`, 클래스 `OffcutApp`→`SsakKimchiApp`, 설치파일 `Setup_SsakKimchiCapture_*.exe`.
 - **GitHub 공개 배포**: [gyqls051-arch/ssakssak-capture](https://github.com/gyqls051-arch/ssakssak-capture) (Public) — 인스톨러 + 포터블 ZIP 릴리즈.
-- 자매 제품 **OFFCUT STUDIO** 종료 광고는 별개 브랜드라 그대로 유지 (`offcut.app`).
+- **OFFCUT STUDIO** 종료 추천 배너 유지.
 
 ### 라이선스 / 배포
 - **번들 ffmpeg를 LGPL 빌드로 전환** (BtbN ffmpeg-master-latest-win64-lgpl)

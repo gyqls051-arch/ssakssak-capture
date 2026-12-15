@@ -1,0 +1,5 @@
+# 공용 폴더 원본과 바이트까지 같아야 하는 사본 (공용/sync_check.py), 해시로 확인하는 라이선스 전문
+ssakkimchi/update_check.py -text
+ssakkimchi/ssak_installer.py -text
+LICENSE -text
+licenses/*.txt -text

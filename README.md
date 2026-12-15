@@ -73,15 +73,15 @@ package.bat
 ```
 
 자동으로:
-1. `bin/ffmpeg.exe` 확보 (BtbN LGPL 빌드 자동 다운로드, 또는 기존 파일 사용)
+1. `bin/ffmpeg.exe` 확보 (`tools/ffmpeg-manifest.json`에 고정한 LGPL-3.0 빌드, SHA-256 확인)
 2. PyInstaller 빌드
 3. `dist/싹싹김치 캡처.zip` 생성
 4. Inno Setup 있으면 `dist/Setup_SsakKimchiCapture_X.X.X.exe` 인스톨러도 생성
 
 요구사항: Python 3.11+, PyInstaller, (선택) Inno Setup 6.
 
-> ⚠️ 시스템 PATH에 GPL 빌드 ffmpeg를 깔아두셨다면 `bin/ffmpeg.exe`를 한 번 비우고 빌드하세요.
-> `package.py`가 `bin/`이 비어 있을 때만 BtbN LGPL 빌드를 새로 다운받습니다.
+> `bin/ffmpeg.exe`가 고정된 파일과 다르면 검증한 LGPL 빌드로 교체합니다.
+> 해시가 다르거나 GPL/nonfree 구성요소가 보이면 빌드를 중단합니다. 시스템 PATH의 ffmpeg는 번들하지 않습니다.
 
 ## 시스템 요구사항
 - Windows 10 / 11

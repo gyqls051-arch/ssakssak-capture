@@ -64,13 +64,13 @@ DEVELOPMENT_PLAN.md §8 매트릭스 중 자동화로 검증 못 한 2건:
 ## 🛠️ 빌드 / 배포 환경 메모 (이 PC 기준)
 - Python 3.11+, **PyInstaller 6.20**, **PySide6 6.11** (설치됨).
 - **Inno Setup**: `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` (winget으로 설치됨). 없으면 `winget install JRSoftware.InnoSetup`.
-- `bin/ffmpeg.exe` (130MB, **LGPL 빌드**) 이미 있음 → 빌드 시 재다운로드 안 함. (h264_mf/libopenh264 포함 — 2026-07 실측)
+- `bin/ffmpeg.exe`는 `tools/ffmpeg-manifest.json`에 고정한 **LGPL-3.0 빌드**만 허용. 다르면 `package.py`가 새로 받아 검증하고, GPL이면 빌드 중단. (2026-12-16: 이전 로컬 파일은 LGPL로 적혀 있었지만 실제로는 GPL 빌드였음)
 - 빌드 한 방: `package.bat` (= `python tools/package.py`). PyInstaller→ZIP→Inno 순.
 
 ## 🔑 git / GitHub 인증 메모
 - `origin` = `https://github.com/gyqls051-arch/ssakssak-capture.git`
 - 커밋 작성자(이 repo 한정): `user.name=gyqls051-arch`, `user.email=284581949+gyqls051-arch@users.noreply.github.com`
-- gh keyring에 **gyqls051-arch / rlagyqls051-create 둘 다** 로그인돼 있는데, **활성 계정이 수시로 바뀜**(다른 프로젝트가 rlagyqls051-create 사용 — 같은 날 안에서도 플립된 것 실측). 활성 계정이 다르면 push가 403.
+- gh keyring에 계정이 여러 개 로그인돼 있고 **활성 계정이 수시로 바뀜**. 활성 계정이 다르면 push가 403.
 - **확실한 방법 (전역 계정 안 건드림)**:
   - push: `TOKEN=$(gh auth token --user gyqls051-arch) && git push "https://x-access-token:${TOKEN}@github.com/gyqls051-arch/ssakssak-capture.git" main:main`
   - gh 명령: `GH_TOKEN=$(gh auth token --user gyqls051-arch) gh release ...`

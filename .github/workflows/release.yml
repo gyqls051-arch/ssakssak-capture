@@ -34,7 +34,27 @@ jobs:
           $tag = "${{ github.ref_name }}" -replace '^v',''
           $app = (Select-String -Path ssakkimchi/version.py -Pattern 'VERSION = "([^"]+)"').Matches.Groups[1].Value
           $iss = (Select-String -Path tools/installer.iss -Pattern '#define MyAppVersion "([^"]+)"').Matches.Groups[1].Value
-          if ($tag -ne $app -or $tag -ne $iss) { throw "version mismatch: tag=$tag version.py=$app installer.iss=$iss" }
+          $res = (Select-String -Path version_info.txt -Pattern "'ProductVersion','([^']+)'").Matches.Groups[1].Value
+          if ($tag -ne $app -or $tag -ne $iss -or $tag -ne $res) { throw "version mismatch: tag=$tag version.py=$app installer.iss=$iss version_info.txt=$res" }
+          "APP_VERSION=$app" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      # 서명 값이 모두 있으면 서명 릴리스, 하나도 없으면 공개되지 않는 미서명 초안, 일부만 있으면 중단.
+      - name: Decide signed release or unsigned draft
+        id: signing
+        env:
+          SSAK_SIGN_PFX: ${{ secrets.SSAK_SIGN_PFX }}
+          SSAK_SIGN_PASSWORD: ${{ secrets.SSAK_SIGN_PASSWORD }}
+        shell: pwsh
+        run: |
+          $names = 'SSAK_SIGN_THUMBPRINT','SSAK_SIGN_TIMESTAMP','SSAK_SIGN_PFX','SSAK_SIGN_PASSWORD'
+          $missing = @($names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+          if ($missing.Count -eq 0) { $signed = 'true' }
+          elseif ($missing.Count -eq $names.Count) {
+            $signed = 'false'
+            Write-Output '::warning::No signing configuration. An UNSIGNED DRAFT will be created and version.json will not change.'
+          }
+          else { throw "Incomplete signing configuration, missing: $($missing -join ', ')" }
+          "signed=$signed" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install dependencies
         run: |
@@ -48,45 +68,55 @@ jobs:
         run: python tools/package.py --prepare-only
 
       - name: Sign inner application
+        if: steps.signing.outputs.signed == 'true'
         env:
           SSAK_SIGN_PFX: ${{ secrets.SSAK_SIGN_PFX }}
           SSAK_SIGN_PASSWORD: ${{ secrets.SSAK_SIGN_PASSWORD }}
         shell: pwsh
-        run: ./tools/sign_release.ps1 -Artifact "dist/싹싹김치 캡처/싹싹김치 캡처.exe" -Product "SsakSsak Capture" -Version "1.0.5"
+        run: ./tools/sign_release.ps1 -Artifact "dist/싹싹김치 캡처/싹싹김치 캡처.exe" -Product "SsakSsak Capture" -Version $env:APP_VERSION
 
-      - name: Bundle signed application
+      - name: Bundle application
         run: python tools/package.py --bundle-only
 
       - name: Sign setup
+        if: steps.signing.outputs.signed == 'true'
         env:
           SSAK_SIGN_PFX: ${{ secrets.SSAK_SIGN_PFX }}
           SSAK_SIGN_PASSWORD: ${{ secrets.SSAK_SIGN_PASSWORD }}
         shell: pwsh
-        run: ./tools/sign_release.ps1 -Artifact "dist/Setup_SsakKimchiCapture_1.0.5.exe" -Product "SsakSsak Capture" -Version "1.0.5"
+        run: ./tools/sign_release.ps1 -Artifact "dist/Setup_SsakKimchiCapture_$env:APP_VERSION.exe" -Product "SsakSsak Capture" -Version $env:APP_VERSION
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}" -replace '^v',''
+          $ver = $env:APP_VERSION
+          $title = "싹싹김치 캡처 v$ver"
+          $extra = @()
+          if ($env:SIGNED -ne 'true') { $title += " (미서명 초안)"; $extra += '--draft' }
           # 고정 파일명 자산: 공홈이 releases/latest/download/<고정명> 으로 항상 최신을 가리키게 함
           Copy-Item "dist/Setup_SsakKimchiCapture_$ver.exe" "dist/Setup_SsakKimchiCapture.exe"
           Copy-Item "dist/싹싹김치 캡처.zip" "dist/SsakKimchiCapture_portable.zip"
           gh release create "${{ github.ref_name }}" `
             --repo ${{ github.repository }} `
-            --title "싹싹김치 캡처 v$ver" `
-            --generate-notes `
+            --title $title `
+            --generate-notes @extra `
             "dist/Setup_SsakKimchiCapture_$ver.exe" `
             "dist/Setup_SsakKimchiCapture.exe" `
             "dist/SsakKimchiCapture_portable.zip"
 
       - name: Bump version.json for auto-update
+        if: steps.signing.outputs.signed == 'true'
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}" -replace '^v',''
+          $ver = $env:APP_VERSION
+          $sha = (Get-FileHash "dist/Setup_SsakKimchiCapture_$ver.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
           $j = Get-Content version.json -Raw | ConvertFrom-Json
           $j.latest_version = $ver
+          $j | Add-Member -Force release_tag "v$ver"
+          $j | Add-Member -Force sha256 $sha
           $j | ConvertTo-Json -Depth 5 | Set-Content version.json -Encoding utf8
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
