@@ -24,7 +24,7 @@ ssakkimchi/exit_ad.py 맨 위 "★배너 설정★" 블록만 고치면 됩니�
 - BANNER_BUTTON   : 방문 버튼 문구
 - BANNER_ACCENT   : 버튼/포인트 색 (예 "#4f46e5")
 
-※ 현재 기본값은 자매 제품 OFFCUT STUDIO 홍보 배너입니다 (URL: https://offcut.app).
+※ 현재 기본값은 OFFCUT STUDIO 추천 배너입니다 (URL: https://www.offcut.dev/).
    싹싹김치 자체 배너로 바꾸려면 위 BANNER_* 값을 수정하거나 exit_ad.png 를 교체하세요.
 
 ※ 커밋 주의: .gitignore 가 exit_ad.png/.jpg/.webp 를 제외합니다(개인 광고 자산).

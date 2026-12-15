@@ -3,7 +3,7 @@
 ; 수동 빌드: "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" tools\installer.iss
 
 #define MyAppName "싹싹김치 캡처"
-#define MyAppVersion "1.0.4"
+#define MyAppVersion "1.0.6"
 #define MyAppPublisher "싹싹김치"
 #define MyAppURL "https://github.com/gyqls051-arch/ssakssak-capture"
 #define MyAppExeName "싹싹김치 캡처.exe"
@@ -13,6 +13,8 @@
 AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoProductName=SsakSsak Capture
+VersionInfoProductVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
@@ -27,7 +29,7 @@ OutputBaseFilename=Setup_SsakKimchiCapture_{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-SetupIconFile=
+SetupIconFile=..\assets\brand\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 ; LGPL 의무 충족 + 사용자 라이선스 인지 위해 동의 화면 표시
 LicenseFile=..\LICENSE
@@ -49,7 +51,7 @@ Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\제거"; Filename: "{uninstallexe}"
+Name: "{group}\제거"; Filename: "{uninstallexe}"; IconFilename: "{app}\{#MyAppExeName}"
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
