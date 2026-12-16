@@ -250,7 +250,12 @@ def _open_if_ours(path: Path, digest: str) -> Optional[BinaryIO]:
             time.sleep(0.2)  # 백신 등이 잠깐 잡고 있다
     else:
         return None
-    f = os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb")
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    except OSError:
+        _winapi.CloseHandle(handle)
+        return None
+    f = os.fdopen(fd, "rb")
     try:
         if digest and hashlib.file_digest(f, "sha256").hexdigest() == digest:
             return f
@@ -607,6 +612,9 @@ class RecordingController(QObject):
         self._mover: Optional[_MoveWorker] = None
         self._after_move: Callable[[Path], None] = lambda _path: None
         self._cancelled = False
+        self._earlier: list[tuple[Session, Path, Optional[Path]]] = []
+        # 녹화 도중 인코더가 꺼져 따로 남은 앞부분 영상. finished나 failed가 올 때 읽는다.
+        self.earlier_videos: list[Path] = []
         self._elapsed = 0
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -654,6 +662,7 @@ class RecordingController(QObject):
         self._encoders = list(available_encoders()) or ["mpeg4"]
         self._mode = mode
         self._region = region
+        self._earlier, self.earlier_videos = [], []
 
         try:
             target_dir = captures_dir()
@@ -761,10 +770,10 @@ class RecordingController(QObject):
             self._proc = None
             log.error("ffmpeg died unexpectedly (rc=%s, encoder=%s)", rc, self._encoder)
             # 시작 직후 사망 = 인코더 초기화 실패 가능성 → 남은 후보로 자동 재시도.
-            # 중반 사망은 재시도해도 기존 내용이 사라지므로 그냥 실패 처리.
+            # 그 뒤의 사망은 이미 녹화한 내용이 있으므로 그냥 실패 처리.
             if self._elapsed < 2 and self._encoders:
                 ffmpeg = find_ffmpeg()
-                if ffmpeg and self._mp4_path is not None:
+                if ffmpeg and self._mp4_path is not None and self._use_a_fresh_file():
                     nxt = self._encoders.pop(0)
                     log.info("retrying with fallback encoder: %s", nxt)
                     if self._launch(ffmpeg, nxt) is None:
@@ -774,6 +783,37 @@ class RecordingController(QObject):
             return
         self._elapsed += 1
         self.progress.emit(self._elapsed)
+
+    def _use_a_fresh_file(self) -> bool:
+        """다음 인코더가 쓸 파일을 정한다. 이미 쓴 내용이 있으면 덮어쓰지 않게 따로 남기고 새 파일을 쓴다."""
+        session, path, final_dir = self._session, self._mp4_path, self._final_dir
+        try:
+            if not path.exists() or not path.stat().st_size:
+                return True
+        except OSError:
+            pass  # 알 수 없으면 내용이 있다고 본다
+        try:
+            self._open_session(self._mode, path.parent, final_dir or path.parent)
+        except OSError:
+            log.exception("creating another recording file failed")
+            self._session, self._mp4_path, self._final_dir = session, path, final_dir
+            return False
+        self._earlier.append((session, path, final_dir))
+        return True
+
+    def _settle_earlier(self, then: Callable[[], None]) -> None:
+        """인코더가 바뀌기 전에 녹화한 영상도 저장 폴더로 옮긴 뒤 then을 부른다."""
+        if not self._earlier:
+            then()
+            return
+        self._session, self._mp4_path, self._final_dir = self._earlier.pop(0)
+
+        def moved(path: Path) -> None:
+            self._close_session(path)
+            self.earlier_videos.append(path)
+            self._settle_earlier(then)
+
+        self._move(self._mp4_path, moved)
 
     def stop(self) -> None:
         """비차단 graceful stop. wait()는 데몬 스레드로.
@@ -893,7 +933,7 @@ class RecordingController(QObject):
         """실패를 알린다. 녹화한 영상이 있으면 저장 폴더에 남기고 위치를 함께 보낸다."""
         def report(kept: Optional[Path]) -> None:
             self._close_session(*filter(None, [kept]))
-            self.failed.emit(message, kept)
+            self._settle_earlier(lambda: self.failed.emit(message, kept))
 
         src = self._mp4_path
         try:
@@ -930,7 +970,7 @@ class RecordingController(QObject):
 
     def _finish(self, path: Path, kind: str, kept: Optional[Path]) -> None:
         self._close_session(*filter(None, [path, kept]))
-        self.finished.emit(path, kind, kept)
+        self._settle_earlier(lambda: self.finished.emit(path, kind, kept))
 
     def _release_worker(self) -> None:
         # 신호는 스레드가 끝나기 직전에 온다. 끝나기 전에 놓으면 앱이 죽는다.

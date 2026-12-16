@@ -329,6 +329,8 @@ def test_exit_banner_shows_once_after_the_app_is_put_away(launch, monkeypatch):
 # --- 녹화 중 종료 ---
 
 class FakeRecorder:
+    earlier_videos = []
+
     def __init__(self):
         self.active, self.saving, self.stops, self.cancelled = True, False, 0, 0
 
