@@ -45,3 +45,15 @@ def test_package_stops_when_a_banned_part_is_in_the_build(tmp_path):
     (folder / "Qt6VirtualKeyboard.dll").write_bytes(b"")
     with pytest.raises(RuntimeError, match="Qt6VirtualKeyboard"):
         package.check_bundle(tmp_path)
+
+
+def test_installer_removes_the_parts_left_by_older_installs():
+    """덮어 설치는 옛 파일을 지우지 않는다. 1.0.8 이 깐 10개를 정확한 경로로만 지워야 한다."""
+    left_by_108 = ["Qt6VirtualKeyboard.dll", r"plugins\platforminputcontexts\qtvirtualkeyboardplugin.dll",
+                   "Qt6Qml.dll", "Qt6QmlMeta.dll", "Qt6QmlModels.dll", "Qt6QmlWorkerScript.dll", "Qt6Quick.dll",
+                   "Qt6Pdf.dll", "opengl32sw.dll", r"plugins\imageformats\qpdf.dll"]
+    setup = (ROOT / "tools" / "installer.iss").read_text(encoding="utf-8")
+    deletes = setup.split("[InstallDelete]")[1].split("[Icons]")[0]
+    under_app = [line for line in deletes.splitlines() if line.startswith("Type:") and "{app}" in line]
+    assert sorted(under_app) == sorted(
+        f'Type: files; Name: "{{app}}\\_internal\\PySide6\\{name}"' for name in left_by_108)
