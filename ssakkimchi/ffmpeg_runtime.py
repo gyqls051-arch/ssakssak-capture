@@ -20,6 +20,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -181,6 +182,26 @@ def encoder_args(encoder: str) -> list[str]:
         "-qscale:v", "4",
         "-pix_fmt", "yuv420p",
     ]
+
+
+@lru_cache(maxsize=4)
+def crash_safe_args(ffmpeg: str) -> tuple:
+    """강제 종료돼도 찍은 데까지 열리는 MP4를 만드는 인자.
+
+    1초마다 혼자서도 읽히는 조각으로 쓴다. 정상으로 멈추면 hybrid_fragmented가 색인만 덧붙여
+    보통 MP4로 바꾸므로 긴 녹화도 빨리 끝난다 (2026-12-16 실측: 2.8GB에서 0.5초).
+    ⚠ +faststart 금지: 멈출 때 파일 전체를 다시 쓴다 (2.6GB 실측 22초)."""
+    flags = "+frag_keyframe+empty_moov+default_base_moof"
+    try:
+        # PATH 등에서 찾은 옛 ffmpeg에는 없을 수 있다 (7.1부터). 번들에는 있다.
+        out = subprocess.run([ffmpeg, "-hide_banner", "-h", "muxer=mp4"], stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=8,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        if b"hybrid_fragmented" in out:
+            flags = "+hybrid_fragmented"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "-movflags", flags, "-frag_duration", "1000000", "-flush_packets", "1"
 
 
 def reset_cache() -> None:

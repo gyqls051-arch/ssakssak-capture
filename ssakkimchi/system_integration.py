@@ -64,25 +64,23 @@ def enable_snipping_route() -> bool:
 
 
 def read_snipping_route_raw() -> Optional[int]:
-    """앱 시작 시 '원래 값'을 그대로 보존해 두기 위한 raw 읽기.
+    """앱이 바꾸기 전의 '원래 값'을 그대로 보존해 두기 위한 raw 읽기.
 
     반환:
       - int: 레지스트리에 있던 DWORD 원본 값 (보통 0 또는 1)
-      - None: 값이 없음(=OS 기본값 사용 상태) / Windows 아님 / 읽기 실패
-
-    None과 0/1을 구분해서 저장해 두면 종료 시 '원래 없던 값을 우리가
-    만들어 두는' 부작용 없이 정확히 복원할 수 있다."""
+      - None: 값이 없음(=OS 기본값 사용 상태)
+    읽지 못했거나 DWORD가 아니면 OSError. 이를 None으로 돌려주면 '원래 없던 값'으로
+    알고 종료할 때 사용자의 값을 지우게 된다."""
     if sys.platform != "win32":
-        return None
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _KEY_PATH, 0, winreg.KEY_READ) as k:
-            try:
-                value, _ = winreg.QueryValueEx(k, _VALUE_NAME)
-                return int(value)
-            except FileNotFoundError:
-                return None
-    except OSError:
-        return None
+        raise OSError("not Windows")
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _KEY_PATH, 0, winreg.KEY_READ) as k:
+        try:
+            value, kind = winreg.QueryValueEx(k, _VALUE_NAME)
+        except FileNotFoundError:
+            return None
+    if kind != winreg.REG_DWORD or not isinstance(value, int):
+        raise OSError("unexpected registry value type")
+    return value
 
 
 def restore_snipping_route(original: Optional[int]) -> bool:

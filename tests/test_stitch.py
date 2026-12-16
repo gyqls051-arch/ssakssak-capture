@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from ssakkimchi.stitch import stitch_frames
+from ssakkimchi.stitch import SEAM_PX, stitch_frames
 
 WIDTH, VIEW = 900, 700
 WORDS = "스크롤 캡처 긴 페이지 여백 문단 내용 이어붙이기 사진 글자 배경 화면 저장 목록 제목 확인".split()
@@ -78,8 +78,12 @@ def test_missing_overlap_is_reported_instead_of_joined():
     far = [page.crop((0, y, WIDTH, y + VIEW)) for y in (2000, 2200)]
     result = stitch_frames(good + far)
     assert not result.complete
-    assert_same(result.image, page.crop((0, 0, WIDTH, 900)))
-    assert stitch_frames([good[0], far[0]]) is None
+    # 이어지지 않는 두 부분을 모두 남기고 사이에 선을 긋는다
+    assert result.image.size == (WIDTH, 900 + SEAM_PX + 900)
+    assert_same(result.image.crop((0, 0, WIDTH, 900)), page.crop((0, 0, WIDTH, 900)))
+    assert_same(result.image.crop((0, 900 + SEAM_PX, WIDTH, 1800 + SEAM_PX)), page.crop((0, 2000, WIDTH, 2900)))
+    pair = stitch_frames([good[0], far[0]])
+    assert not pair.complete and pair.image.height == 2 * VIEW + SEAM_PX
 
 
 def test_frame_without_scroll_adds_nothing():

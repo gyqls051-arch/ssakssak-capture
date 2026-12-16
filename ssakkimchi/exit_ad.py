@@ -63,6 +63,7 @@ AD_BADGE = "추천 도구 · AD"                        # 항상 보이는 광�
 # https://www.ssakkimchi.com/promo.json 하나만 고치면 전 앱 배너가 바뀐다.
 # 앱 시작 시 fetch_remote_banner() 를 호출해 두면, 종료 팝업이 뜰 때
 # 원격 설정이 내장 기본값을 덮어쓴다 (네트워크 실패 시 기본값 사용).
+# 자동 업데이트 확인을 끈 사용자에게는 요청하지 않고 앱에 든 배너만 쓴다.
 PROMO_URL = "https://www.ssakkimchi.com/promo.json"
 _PROMO_TIMEOUT = 3.0
 _PROMO_MAX_BYTES = 20_000
@@ -134,6 +135,12 @@ def fetch_remote_banner(app_key: str = "") -> None:
             return
 
     threading.Thread(target=_run, name="promo-fetch", daemon=True).start()
+
+
+def forget_remote_banner() -> None:
+    """받아 둔 원격 배너를 버리고 앱에 든 것만 쓴다."""
+    global _remote_banner, _remote_image_path
+    _remote_banner, _remote_image_path = {}, None
 
 
 # 원격 문구가 두 브랜드의 소유 관계를 드러내면 쓰지 않는다.

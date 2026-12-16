@@ -41,6 +41,7 @@ def test_early_death_walks_through_every_fallback(monkeypatch, tmp_path):
     monkeypatch.setattr(recording, "captures_dir", lambda: tmp_path)
     monkeypatch.setattr(recording, "_ascii_workspace_if_needed", lambda _d: None)
     monkeypatch.setattr(recording, "_job_assign_pid", lambda _pid: None)
+    monkeypatch.setattr(recording, "crash_safe_args", lambda _f: ())
     used = []
     def popen(cmd, **_kwargs):
         used.append(cmd[cmd.index("-c:v") + 1])

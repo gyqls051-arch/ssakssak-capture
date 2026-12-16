@@ -145,17 +145,19 @@ def test_recording_is_not_rewritten_at_stop(monkeypatch, tmp_path):
         pid = 0
 
     monkeypatch.setattr(recording, "_job_assign_pid", lambda _p: None)
+    monkeypatch.setattr(recording, "crash_safe_args", lambda _f: ("-movflags", "+hybrid_fragmented"))
     monkeypatch.setattr(recording.subprocess, "Popen", lambda cmd, **_k: used.append(cmd) or Process())
     item = recording.RecordingController()
     item._region, item._mp4_path = recording.RecordRegion(0, 0, 64, 64), tmp_path / "a.mp4"
     assert item._launch("ffmpeg", "mpeg4") is None
-    assert "-movflags" not in used[0]
+    assert not any("faststart" in part for part in used[0])
 
 
 @pytest.mark.skipif(not (ROOT / "bin" / "ffmpeg.exe").is_file(), reason="번들 ffmpeg 없음")
 @pytest.mark.parametrize("mode", ["mp4", "gif"])
 def test_stop_saves_a_playable_file(monkeypatch, tmp_path, qapp, mode):
-    """실제 ffmpeg로 정지 · 저장까지. 화면 대신 시험 영상을 넣는다."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    # 실제 ffmpeg로 정지 · 저장까지. 화면 대신 시험 영상을 넣는다.
     ffmpeg = str(ROOT / "bin" / "ffmpeg.exe")
     monkeypatch.setattr(recording, "find_ffmpeg", lambda: ffmpeg)
     monkeypatch.setattr(recording, "available_encoders", lambda: ("mpeg4",))

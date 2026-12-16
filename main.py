@@ -1,13 +1,16 @@
+import logging
+import os
 import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ssakkimchi.app import SsakKimchiApp
 from ssakkimchi.icons import app_icon
 from ssakkimchi.logging_setup import get_logger, setup_logging
-from ssakkimchi.single_instance import InstanceServer, already_running
+from ssakkimchi.single_instance import FIRST, SECOND, InstanceServer, claim_instance
+from ssakkimchi.threads import any_unfinished
 from ssakkimchi.version import version_string
 
 
@@ -25,8 +28,13 @@ def main():
     app.setApplicationDisplayName("싹싹김치 캡처")
     app.setQuitOnLastWindowClosed(False)
 
-    if already_running():
-        log.info("already running, bringing existing instance to front")
+    # 녹화 파일 정리나 설정 쓰기를 시작하기 전에, 이 사용자 폴더를 쓰는 앱이 하나뿐인지 정한다.
+    claim = claim_instance()
+    if claim != FIRST:
+        log.info("not the first instance: %s", claim)
+        if claim != SECOND:
+            QMessageBox.information(None, "싹싹김치 캡처", "싹싹김치 캡처가 이미 켜져 있지만 응답하지 않습니다.\n"
+                                    "작업 관리자에서 끝낸 뒤 다시 켜 주세요.")
         sys.exit(0)
 
     try:
@@ -55,6 +63,13 @@ def main():
     log.info("entering event loop")
     rc = app.exec()
     log.info("event loop exited with %s", rc)
+    if any_unfinished():
+        # 멈춘 작업 스레드를 두고 보통 방식으로 끝내면 Qt가 앱을 강제 종료(오류)시킨다.
+        # 종료 정리는 aboutToQuit에서 이미 끝났다.
+        log.warning("a worker thread is still running, leaving without waiting")
+        logging.shutdown()
+        sys.stdout and sys.stdout.flush()
+        os._exit(rc)
     sys.exit(rc)
 
 

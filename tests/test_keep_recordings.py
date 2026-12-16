@@ -1,6 +1,7 @@
 """녹화 원본은 결과가 확인되기 전까지 어떤 실패에서도 사라지지 않는다."""
 import errno
 import getpass
+import json
 import os
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 from conftest import ROOT
 from ssakkimchi import recording, safe_json
+from ssakkimchi import recording_journal as journal
 from test_restart_state import home, launch  # noqa: F401 (pytest fixture)
 
 FFMPEG = ROOT / "bin" / "ffmpeg.exe"
@@ -32,7 +34,7 @@ def clip(tmp_path_factory):
 
 
 @pytest.fixture(params=["captures", "캡처"], ids=["direct", "workspace"])
-def rec(request, monkeypatch, tmp_path, qapp, clip):
+def rec(request, monkeypatch, tmp_path, qapp, clip, home):  # noqa: F811
     """GIF용 녹화를 막 정지한 상태. 저장 폴더가 영문이면 바로, 한글이면 작업 폴더를 거친다."""
     final, work = tmp_path / request.param, tmp_path / "ssakkimchi_recording"
     final.mkdir()
@@ -41,12 +43,8 @@ def rec(request, monkeypatch, tmp_path, qapp, clip):
     monkeypatch.setattr(recording, "captures_dir", lambda: final)
     monkeypatch.setattr(recording.tempfile, "gettempdir", lambda: str(tmp_path))
     item = recording.RecordingController()
-    through_work = request.param == "캡처"
-    item._final_dir = final if through_work else None
-    item._mode = "gif"
-    base = work if through_work else final
-    item._mp4_path = base / "2026-12-16_10-00-00_rec_tmp_gif.mp4"
-    item._gif_path = base / "2026-12-16_10-00-00_record.gif"
+    item.through_work = request.param == "캡처"
+    item._open_session("gif", work if item.through_work else final, final)
     item._mp4_path.write_bytes(clip)
     item.done, item.errors, item.final, item.work = [], [], final, work
     item.finished.connect(lambda path, _kind: item.done.append(path))
@@ -105,14 +103,53 @@ def test_gif_cut_short_by_a_full_disk_is_not_trusted(rec, monkeypatch, clip, cut
     """ffmpeg가 성공했다고 해도 파일이 잘렸으면 원본을 남긴다."""
     real = recording._GifConvertWorker._opens_to_the_end
 
-    def truncated(self, gif):
+    def truncated(self, gif, seconds):
         data = gif.read_bytes()
         gif.write_bytes(data[:-cut] if cut else b"")
-        return real(self, gif)
+        return real(self, gif, seconds)
 
     monkeypatch.setattr(recording._GifConvertWorker, "_opens_to_the_end", truncated)
     rec.run()
     assert_kept(rec, clip)
+
+
+def test_gif_missing_its_second_half_is_not_trusted(rec, monkeypatch, clip):
+    """끝 표시가 있고 오류 없이 풀려도, 만든 길이보다 짧으면 믿지 않는다."""
+    real = recording._GifConvertWorker._opens_to_the_end
+
+    def half(self, gif, seconds):
+        data = gif.read_bytes()
+        gif.write_bytes(data[:len(data) // 2] + b";")
+        return real(self, gif, seconds)
+
+    monkeypatch.setattr(recording._GifConvertWorker, "_opens_to_the_end", half)
+    rec.run()
+    assert_kept(rec, clip)
+
+
+def test_conversion_that_never_ends_is_given_up(rec, monkeypatch, clip):
+    def popen(cmd, **kwargs):
+        if any("paletteuse" in part for part in cmd):
+            cmd = [sys.executable, "-c", "import time; time.sleep(60)"]
+        return REAL_POPEN(cmd, **kwargs)
+
+    monkeypatch.setattr(recording.subprocess, "Popen", popen)
+    monkeypatch.setattr(recording, "_mp4_seconds", lambda _p: -5.8)  # 제한 시간 2초
+    begin = time.monotonic()
+    rec.run()
+    assert time.monotonic() - begin < 15
+    assert_kept(rec, clip)
+
+
+def test_unsure_source_is_kept_beside_the_gif(rec, monkeypatch, clip):
+    """변환은 됐지만 원본의 길이를 확인할 수 없으면 둘 다 남기고 알린다."""
+    kept = []
+    rec.finished.connect(lambda _path, _kind, source: kept.append(source))
+    monkeypatch.setattr(recording, "_mp4_seconds", lambda _p: 0.0)
+    rec.run()
+    assert rec.errors == [] and kept[0].read_bytes() == clip
+    assert names(rec.final) == sorted([rec.done[0].name, kept[0].name]) and names(rec.work) == []
+    assert "rec_tmp" not in kept[0].name
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -164,17 +201,17 @@ def test_app_closing_during_conversion_keeps_the_source(rec, clip):
     rec.cancel()
     assert rec.done == [] and source.read_bytes() == clip
     # 다음 실행: 저장 폴더로 옮긴다
-    paths = recording.recover_leftovers(recording.find_leftovers())
-    assert len(paths) == 1 and paths[0].read_bytes() == clip
-    assert names(rec.final) == [paths[0].name] and names(rec.work) == []
-    assert recording.find_leftovers() == []
+    (path, state), = recording.recover_sessions(journal.load())
+    assert path.read_bytes() == clip and state == "whole"
+    assert names(rec.final) == [path.name] and names(rec.work) == []
+    assert journal.load() == []
 
 
-def test_process_killed_during_conversion_keeps_the_source(tmp_path, monkeypatch):
+def test_process_killed_during_conversion_keeps_the_source(tmp_path, monkeypatch, home):  # noqa: F811
     """작업 관리자로 끝낸 것과 같은 강제 종료."""
     captures = tmp_path / "captures"
     captures.mkdir()
-    source = captures / "x_rec_tmp_gif.mp4"
+    source = tmp_path / "long.mp4"
     subprocess.run([str(FFMPEG), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30",
                     "-t", "20", "-c:v", "mpeg4", str(source)], check=True)
     before = source.read_bytes()
@@ -185,22 +222,24 @@ def test_process_killed_during_conversion_keeps_the_source(tmp_path, monkeypatch
         "from ssakkimchi import recording\n"
         "app = QCoreApplication([]); item = recording.RecordingController()\n"
         "recording.find_ffmpeg = lambda: sys.argv[2]\n"
-        "item._mode = 'gif'; item._mp4_path = Path(sys.argv[3])\n"
-        "item._gif_path = item._mp4_path.with_name('x_record.gif')\n"
+        "folder = Path(sys.argv[3]); item._open_session('gif', folder, folder)\n"
+        "item._mp4_path.write_bytes(Path(sys.argv[4]).read_bytes())\n"
         "item._after_ffmpeg_stop(); app.exec()\n")
-    child = REAL_POPEN([sys.executable, "-B", "-c", code, str(ROOT), str(FFMPEG), str(source)])
-    part, end = source.with_suffix(".gif"), time.monotonic() + 30
-    while not (part.exists() and part.stat().st_size) and time.monotonic() < end:
+    child = REAL_POPEN([sys.executable, "-B", "-c", code, str(ROOT), str(FFMPEG), str(captures), str(source)])
+    end = time.monotonic() + 30
+    while not any(p.stat().st_size for p in captures.glob("rec_tmp_*.gif")) and time.monotonic() < end:
         assert child.poll() is None
         time.sleep(.01)
     child.kill()
     child.wait()
     time.sleep(.5)  # Job Object가 ffmpeg를 끝낼 시간
-    assert not (captures / "x_record.gif").exists() and source.read_bytes() == before
+    left, = captures.glob("*.mp4")
+    assert left.read_bytes() == before
     monkeypatch.setattr(recording, "find_ffmpeg", lambda: str(FFMPEG))
     monkeypatch.setattr(recording, "captures_dir", lambda: captures)
     monkeypatch.setattr(recording.tempfile, "gettempdir", lambda: str(tmp_path))
-    kept, = recording.recover_leftovers(recording.find_leftovers())
+    (kept, state), = recording.recover_sessions(journal.load())
+    assert state == "whole"
     assert kept.read_bytes() == before and names(captures) == [kept.name]
 
 
@@ -208,20 +247,21 @@ def test_process_killed_during_conversion_keeps_the_source(tmp_path, monkeypatch
 
 def no_rename_across_drives(monkeypatch):
     """다른 드라이브처럼 이름 바꾸기는 안 되고 복사만 되는 상태."""
-    real = os.replace
+    real = os.rename
 
-    def replace(src, dst):
+    def rename(src, dst):
         if Path(src).parent != Path(dst).parent:
             raise OSError(errno.EXDEV, "different drive")
         real(src, dst)
 
-    monkeypatch.setattr(recording.os, "replace", replace)
+    monkeypatch.setattr(recording.os, "rename", rename)
 
 
-def test_full_disk_while_moving_keeps_the_only_copy(monkeypatch, tmp_path, clip):
+def test_full_disk_while_moving_keeps_the_only_copy(monkeypatch, tmp_path, clip, home):  # noqa: F811
     src, folder = tmp_path / "a.mp4", tmp_path / "out"
     src.write_bytes(clip)
     folder.mkdir()
+    session = journal.Session()
     no_rename_across_drives(monkeypatch)
 
     def half(a, b):
@@ -230,22 +270,22 @@ def test_full_disk_while_moving_keeps_the_only_copy(monkeypatch, tmp_path, clip)
 
     monkeypatch.setattr(recording.shutil, "copyfile", half)
     with pytest.raises(OSError):
-        recording._safe_move(src, folder / "b.mp4")
+        recording._place(src, "record", folder, session)
     assert src.read_bytes() == clip and names(folder) == []
     monkeypatch.setattr(recording.shutil, "copyfile", lambda a, b: Path(b).write_bytes(b"short"))
     with pytest.raises(OSError):
-        recording._safe_move(src, folder / "b.mp4")
+        recording._place(src, "record", folder, session)
     assert src.read_bytes() == clip and names(folder) == []
     monkeypatch.undo()
     no_rename_across_drives(monkeypatch)
-    recording._safe_move(src, folder / "b.mp4")
-    assert (folder / "b.mp4").read_bytes() == clip and not src.exists()
+    dst = recording._place(src, "record", folder, session)
+    assert dst.read_bytes() == clip and not src.exists() and names(folder) == [dst.name]
 
 
 @pytest.mark.parametrize("fail_gif", [False, True])
 def test_captures_folder_lost_after_recording(rec, monkeypatch, clip, fail_gif):
     """USB 분리 등으로 마지막에 옮기지 못하면, 있던 자리에 남기고 그 위치를 알린다."""
-    if rec._final_dir is None:
+    if not rec.through_work:
         pytest.skip("작업 폴더를 거치지 않음")
     if fail_gif:
         break_ffmpeg(monkeypatch, "paletteuse")
@@ -257,7 +297,8 @@ def test_captures_folder_lost_after_recording(rec, monkeypatch, clip, fail_gif):
         assert path.read_bytes() == clip
     # 폴더가 돌아오면 다음 실행 때 옮긴다
     rec.final.mkdir()
-    assert len(recording.recover_leftovers(recording.find_leftovers())) == 1
+    moved = [p for p, _state in recording.recover_sessions(journal.load())]
+    assert sorted(p.suffix for p in moved) == ([".mp4"] if fail_gif else [".gif", ".mp4"])
     assert names(rec.work) == []
 
 
@@ -285,17 +326,16 @@ def test_unwritable_folder_is_told_before_recording(monkeypatch, denied, qapp):
     assert not item.is_active()
 
 
-def test_gif_blocked_by_folder_permission_keeps_the_source(monkeypatch, tmp_path, denied, clip, qapp):
+def test_gif_blocked_by_folder_permission_keeps_the_source(monkeypatch, tmp_path, denied, clip, qapp, home):  # noqa: F811
     """녹화한 뒤 폴더 권한이 막힌 경우: 진짜 ffmpeg가 쓰기에 실패한다."""
     subprocess.run(["icacls", str(denied), "/remove:d", getpass.getuser()], check=True, capture_output=True)
-    source = denied / "x_rec_tmp_gif.mp4"
-    source.write_bytes(clip)
+    item, errors = recording.RecordingController(), []
+    item._open_session("gif", denied, denied)
+    item._mp4_path.write_bytes(clip)
     subprocess.run(["icacls", str(denied), "/deny", f"{getpass.getuser()}:(OI)(CI)(WD,AD)"],
                    check=True, capture_output=True)
     monkeypatch.setattr(recording, "find_ffmpeg", lambda: str(FFMPEG))
-    item, errors = recording.RecordingController(), []
     item.failed.connect(lambda m, kept: errors.append(kept))
-    item._mode, item._mp4_path, item._gif_path = "gif", source, denied / "x_record.gif"
     item._after_ffmpeg_stop()
     end = time.monotonic() + 20
     while not errors and time.monotonic() < end:
@@ -350,10 +390,13 @@ def test_start_moves_leftovers_and_tells_where(launch, home, monkeypatch, tmp_pa
     captures, work = home / "captures", tmp_path / "ssakkimchi_recording"
     captures.mkdir(parents=True)
     work.mkdir()
-    (captures / "a_rec_tmp_gif.mp4").write_bytes(clip)          # 변환 중 꺼짐
-    (captures / "a_rec_tmp_gif.gif").write_bytes(b"GIF89a half")
-    (captures / "a_rec_tmp_gif.palette.png").write_bytes(b"png")
-    (work / "b_record.mp4").write_bytes(clip[:len(clip) // 2])  # 녹화 중 꺼져 열리지 않음
+    converting, broken = recording.RecordingController(), recording.RecordingController()
+    converting._open_session("gif", captures, captures)         # 변환 중 꺼짐
+    converting._mp4_path.write_bytes(clip)
+    for ext in ("gif", "palette.png"):
+        converting._session.temp(captures, ext).write_bytes(b"half")
+    broken._open_session("mp4", work, captures)                 # 열리지 않는 영상
+    broken._mp4_path.write_bytes(clip[:len(clip) // 2])
     mine = {"mine.mp4": b"1", "mine.gif": b"2", "mine.palette.png": b"3", "c_record.mp4": b"4"}
     for name, data in mine.items():
         (captures / name).write_bytes(data)
@@ -373,12 +416,24 @@ def test_start_moves_leftovers_and_tells_where(launch, home, monkeypatch, tmp_pa
 
 def test_leftover_stays_when_it_cannot_be_moved(rec, monkeypatch, clip):
     source = rec._mp4_path
-    files = recording.find_leftovers()
-    monkeypatch.setattr(recording, "_safe_move", disk_full)
-    assert recording.recover_leftovers(files) == []
-    monkeypatch.setattr(recording, "captures_dir", disk_full)
-    assert recording.recover_leftovers(files) == []
+    with monkeypatch.context() as m:
+        m.setattr(recording, "_place", disk_full)
+        assert recording.recover_sessions(journal.load()) == []
+        m.setattr(recording, "captures_dir", disk_full)
+        assert recording.recover_sessions(journal.load()) == []
     assert source.read_bytes() == clip
+    assert len(recording.recover_sessions(journal.load())) == 1  # 다음 실행 때 다시 시도한다
+
+
+def test_damaged_journal_never_points_at_user_files(rec, clip, home, tmp_path):  # noqa: F811
+    mine = tmp_path / "mine.mp4"
+    mine.write_bytes(clip)
+    path, sid = home / "recordings.json", "0" * 32
+    for raw in (b"", b"{", b"[]", b'{"sessions": 3}', b'{"sessions": [1, {"id": 5}]}',
+                json.dumps({"sessions": [{"id": sid, "files": 1, "temps": [str(mine), "x", 3]}]}).encode()):
+        path.write_bytes(raw)
+        assert recording.recover_sessions(journal.load()) == []
+        assert mine.read_bytes() == clip
 
 
 def test_failure_message_shows_the_kept_path(launch, tmp_path):  # noqa: F811
