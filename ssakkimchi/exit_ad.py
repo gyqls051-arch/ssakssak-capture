@@ -3,8 +3,8 @@
 기본값은 OFFCUT STUDIO 추천 배너입니다. 광고임을 알리는 "추천 도구 · AD" 표시는 항상 붙습니다.
 배너를 바꾸려면 아래 ★배너 설정★ 블록만 고치면 됩니다 (코드 수정 불필요).
 
-- assets/<BANNER_IMAGE> 이미지가 있으면 그 이미지를 배너로 표시 (클릭 시 BANNER_URL 열림).
-- 이미지가 없으면 BANNER_TITLE/SUBTITLE/DESC 로 텍스트 그라데이션 카드 표시(fallback).
+- assets/<BANNER_IMAGE> 이미지를 배너로 표시 (클릭 시 BANNER_URL 열림). 앱 파일에 들어 있어 인터넷이 없어도 보인다.
+- 이미지를 읽을 수 없으면 BANNER_TITLE/SUBTITLE/DESC 로 텍스트 그라데이션 카드 표시(fallback).
 - BANNER_ENABLED = False 로 두면 종료 시 팝업이 아예 안 뜸.
 - BANNER_URL = "" 로 두면 클릭/[방문] 버튼 없이 단순 안내 배너로 동작.
 """
@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QPixmap
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -37,12 +37,13 @@ from PySide6.QtWidgets import (
 # 종료 시 팝업 배너를 띄울지. False면 조용히 종료.
 BANNER_ENABLED = True
 
-# 배너 이미지 파일명 (assets/ 폴더에 둠). 이 파일이 있으면 텍스트 카드 대신 이미지를 표시.
-# 권장: 가로 1040px(레티나 ×2), 다이얼로그 가로 520px에 맞춰 자동 축소.
-# 이 이름이 없으면 exit_ad.png / .jpg / .webp 도 자동으로 찾음.
-BANNER_IMAGE = "exit_ad.png"
+# 배너 이미지 (assets/ 폴더 기준). 다이얼로그 가로 520px에 맞춰 비율 그대로 줄인다.
+# 원본: 싹싹김치 비디오 다운로더/web_ui/popup_exit.png (720×540)
+BANNER_IMAGE = "promo/popup_exit.png"
+BANNER_ALT = "광고: OFFCUT 사이트 열기"            # 화면 낭독기가 읽는 대체 텍스트
 
 # 배너 또는 [방문] 버튼 클릭 시 열 주소. 빈 문자열("")이면 클릭/버튼 비활성.
+# 원격 설정으로 바꿀 수 없다.
 BANNER_URL = "https://www.offcut.dev/"
 
 # ── 텍스트 카드(이미지 없을 때 fallback)용 문구 ──
@@ -66,7 +67,6 @@ PROMO_URL = "https://www.ssakkimchi.com/promo.json"
 _PROMO_TIMEOUT = 3.0
 _PROMO_MAX_BYTES = 20_000
 _IMAGE_MAX_BYTES = 5 * 1024 * 1024
-_LINK_HOSTS = ("offcut.dev", "www.offcut.dev")
 _IMAGE_HOSTS = ("ssakkimchi.com", "www.ssakkimchi.com")
 
 _remote_banner: dict = {}
@@ -154,18 +154,12 @@ def _is_safe_url(url: object, hosts: tuple[str, ...]) -> bool:
         return False
 
 
-def is_safe_banner_url(url: object) -> bool:
-    return _is_safe_url(url, _LINK_HOSTS)
-
-
 def _cfg(key: str, default):
     """원격 promo.json 값이 올바르면 그것을, 없거나 잘못됐으면 내장 기본값을 반환."""
     v = _remote_banner.get(key)
     if key == "enabled":
         return v if isinstance(v, bool) else default
     if not isinstance(v, str) or not v.strip():
-        return default
-    if key == "url" and not is_safe_banner_url(v):
         return default
     if key == "accent" and not re.fullmatch(r"#[0-9a-fA-F]{6}", v):
         return default
@@ -174,10 +168,8 @@ def _cfg(key: str, default):
     return v
 
 
-# 하위호환 별칭 (옛 코드/문서가 STUDIO_URL 을 참조)
-STUDIO_URL = BANNER_URL
-
 AD_WIDTH = 520
+_AROUND_IMAGE_PX = 150  # 창 제목 · AD 표시 · 단추 줄이 차지하는 높이
 
 
 def _shade(hex_color: str, factor: float) -> str:
@@ -197,19 +189,20 @@ def _asset_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "assets"
 
 
-def _find_ad_image() -> Optional[Path]:
-    if _remote_image_path is not None and _remote_image_path.is_file():
-        return _remote_image_path
-    base = _asset_dir()
-    seen: set[str] = set()
-    for name in (BANNER_IMAGE, "exit_ad.png", "exit_ad.jpg", "exit_ad.webp"):
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        p = base / name
-        if p.is_file():
-            return p
-    return None
+def _load_ad_image() -> QPixmap:
+    """원격 이미지 → 앱에 든 이미지 순서로 읽는다. 둘 다 못 읽으면 빈 QPixmap."""
+    for path in (_remote_image_path, _asset_dir() / BANNER_IMAGE):
+        if path is not None and path.is_file():
+            pix = QPixmap(str(path))
+            if not pix.isNull():
+                return pix
+    return QPixmap()
+
+
+def _fit(image: QSize, room: QSize) -> QSize:
+    """비율을 지키면서 다이얼로그 폭과 화면 안에 들어가는 크기 (논리 px)."""
+    limit = QSize(min(AD_WIDTH, room.width() - 32), room.height() - _AROUND_IMAGE_PX)
+    return image.scaled(limit.expandedTo(QSize(160, 120)), Qt.KeepAspectRatio)
 
 
 class ExitAdDialog(QDialog):
@@ -220,7 +213,6 @@ class ExitAdDialog(QDialog):
             Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint
         )
         self.setModal(True)
-        self.setFixedWidth(AD_WIDTH)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -231,27 +223,34 @@ class ExitAdDialog(QDialog):
         badge.setStyleSheet("background: #ffffff; color: #4a5568; padding: 8px 16px; font-size: 12px;")
         root.addWidget(badge)
 
-        ad_image = _find_ad_image()
-        if ad_image is not None:
-            self._build_image_section(root, ad_image)
-        else:
+        image = _load_ad_image()
+        if image.isNull():
+            self.setFixedWidth(AD_WIDTH)
             self._build_text_section(root)
+        else:
+            self._build_image_section(root, image)
 
         self._build_button_row(root)
 
-    def _build_image_section(self, root: QVBoxLayout, ad_image: Path) -> None:
-        pix = QPixmap(str(ad_image))
-        if pix.isNull():
-            self._build_text_section(root)
-            return
-        scaled = pix.scaledToWidth(AD_WIDTH, Qt.SmoothTransformation)
+    def _build_image_section(self, root: QVBoxLayout, image: QPixmap) -> None:
+        screen = QGuiApplication.primaryScreen()
+        size = _fit(image.size(), screen.availableGeometry().size())
+        # 배율이 높은 화면에서도 흐리지 않게 실제 픽셀 수만큼 남기되, 원본보다 키우지는 않는다.
+        pixels = min(image.width(), round(size.width() * screen.devicePixelRatio()))
+        shown = image.scaledToWidth(pixels, Qt.SmoothTransformation)
+        shown.setDevicePixelRatio(pixels / size.width())
         label = QLabel()
-        label.setPixmap(scaled)
-        label.setAlignment(Qt.AlignCenter)
-        if _cfg('url', BANNER_URL):
+        label.setObjectName("AdImage")
+        label.setPixmap(shown)
+        label.setFixedSize(size)
+        label.setAccessibleName(BANNER_ALT)
+        label.setToolTip(BANNER_ALT)
+        if BANNER_URL:
             label.setCursor(Qt.PointingHandCursor)
             label.mousePressEvent = lambda _e: self._open_link()
-        root.addWidget(label)
+        # 아주 작은 화면에서는 단추 줄이 이미지보다 넓을 수 있다.
+        root.addWidget(label, alignment=Qt.AlignHCenter)
+        root.setSizeConstraint(QVBoxLayout.SetFixedSize)
 
     def _build_text_section(self, root: QVBoxLayout) -> None:
         card = QFrame()
@@ -265,7 +264,7 @@ class ExitAdDialog(QDialog):
             """
         )
         card.setFixedHeight(280)
-        if _cfg('url', BANNER_URL):
+        if BANNER_URL:
             card.setCursor(Qt.PointingHandCursor)
             card.mousePressEvent = lambda _e: self._open_link()
 
@@ -332,7 +331,7 @@ class ExitAdDialog(QDialog):
         rl.addStretch()
         rl.addWidget(close_btn)
 
-        if _cfg('url', BANNER_URL):
+        if BANNER_URL:
             visit_btn = QPushButton(_cfg('button', BANNER_BUTTON))
             visit_btn.setCursor(Qt.PointingHandCursor)
             visit_btn.setAutoDefault(False)
@@ -353,7 +352,6 @@ class ExitAdDialog(QDialog):
         root.addWidget(row)
 
     def _open_link(self) -> None:
-        u = _cfg('url', BANNER_URL)
-        if is_safe_banner_url(u):
-            QDesktopServices.openUrl(QUrl(u))
+        if BANNER_URL:
+            QDesktopServices.openUrl(QUrl(BANNER_URL))
         self.accept()

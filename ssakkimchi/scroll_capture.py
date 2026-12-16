@@ -1,14 +1,15 @@
 from typing import List, Optional
 
 from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QImage
-from PySide6.QtWidgets import QWidget
+from PySide6.QtGui import QImage
 
-from PIL import Image, ImageChops
-import numpy as np
+from PIL import Image, ImageChops, ImageStat
 
 import mss
 
+from .coords import logical_to_physical_rect
+from .logging_setup import get_logger
+from .stitch import stitch_frames
 from .toast import Toast
 
 try:
@@ -17,17 +18,15 @@ except Exception:
     _pkb = None
 
 
+log = get_logger("scroll")
+
 CAPTURE_INTERVAL_MS = 180
 MAX_FRAMES = 120
 IDLE_FRAMES_TO_STOP = 12
 MIN_DIFF_TO_KEEP = 1.2
-MIN_OVERLAP_PX = 20
-STITCH_STEP_COARSE = 2
-STITCH_STEP_REFINE = 1
-REFINE_WINDOW = 3
-PIXEL_MATCH_TOLERANCE = 12
-MIN_MATCH_RATIO = 0.92
-EDGE_MARGIN_PX = 40
+WAIT_FOR_SCROLL_FRAMES = 166  # 첫 스크롤을 약 30초 기다린다
+NO_SCROLL = "스크롤이 없어 캡처를 취소했습니다"
+NO_OVERLAP = "화면이 겹치는 곳을 찾지 못했습니다 · 더 천천히 스크롤해 주세요"
 
 
 class _StitchWorker(QThread):
@@ -35,7 +34,7 @@ class _StitchWorker(QThread):
 
     QImage 생성은 비GUI 스레드에서 안전 (QPixmap만 금지)."""
 
-    done = Signal(QImage)
+    done = Signal(QImage, bool)
     failed = Signal()
 
     def __init__(self, frames: List[Image.Image]) -> None:
@@ -44,30 +43,33 @@ class _StitchWorker(QThread):
 
     def run(self) -> None:
         try:
-            stitched = ScrollCaptureController._stitch_frames(self._frames)
-            if stitched is None:
+            result = stitch_frames(self._frames)
+            if result is None:
                 self.failed.emit()
                 return
-            self.done.emit(ScrollCaptureController._pil_to_qimage(stitched))
+            self.done.emit(ScrollCaptureController._pil_to_qimage(result.image), result.complete)
         except Exception:
+            log.exception("stitching failed")
             self.failed.emit()
 
 
 class ScrollCaptureController(QObject):
-    finished = Signal(QImage)
-    cancelled = Signal()
+    finished = Signal(QImage, bool)  # (이미지, 끝까지 이어졌는지)
+    cancelled = Signal(str)          # 사용자에게 보여 줄 이유
     progress = Signal(int)
+    _esc_pressed = Signal()
 
-    def __init__(self, region_rect: QRect, dpr: float, parent=None) -> None:
+    def __init__(self, region_rect: QRect, screen=None, parent=None) -> None:
         super().__init__(parent)
-        self._rect = region_rect
-        self._dpr = dpr
+        phys = logical_to_physical_rect(region_rect, screen)
         self._mss_region = {
-            "left": int(round(region_rect.x() * dpr)),
-            "top": int(round(region_rect.y() * dpr)),
-            "width": int(round(region_rect.width() * dpr)),
-            "height": int(round(region_rect.height() * dpr)),
+            "left": phys.x(),
+            "top": phys.y(),
+            "width": phys.width(),
+            "height": phys.height(),
         }
+        # 키 입력은 pynput 스레드에서 온다 → 화면 스레드로 넘겨 취소한다.
+        self._esc_pressed.connect(self.cancel, Qt.QueuedConnection)
         self._frames: List[Image.Image] = []
         self._idle_count = 0
         self._timer = QTimer(self)
@@ -108,7 +110,7 @@ class ScrollCaptureController(QObject):
     def _on_key_press(self, key) -> None:
         try:
             if key == _pkb.Key.esc:
-                QTimer.singleShot(0, self.cancel)
+                self._esc_pressed.emit()
         except Exception:
             pass
 
@@ -128,7 +130,7 @@ class ScrollCaptureController(QObject):
         self._finalized = True
         self._teardown()
         if len(self._frames) < 2:
-            self.cancelled.emit()
+            self.cancelled.emit(NO_SCROLL)
             return
         # 스티칭은 워커 스레드에서 — UI 프리즈 방지 (F-3)
         Toast.show_text(f"이어붙이는 중… ({len(self._frames)}장)", duration_ms=2000)
@@ -139,13 +141,13 @@ class ScrollCaptureController(QObject):
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
-    def _on_stitch_done(self, qimg: QImage) -> None:
+    def _on_stitch_done(self, qimg: QImage, complete: bool) -> None:
         self._stitch_worker = None
-        self.finished.emit(qimg)
+        self.finished.emit(qimg, complete)
 
     def _on_stitch_failed(self) -> None:
         self._stitch_worker = None
-        self.cancelled.emit()
+        self.cancelled.emit(NO_OVERLAP)
 
     def cancel(self) -> None:
         # 스티칭 중 취소(주로 quit 경로): 시그널을 끊고 워커 종료를 기다려
@@ -159,13 +161,13 @@ class ScrollCaptureController(QObject):
                 except (RuntimeError, TypeError):
                     pass
             worker.wait(3000)
-            self.cancelled.emit()
+            self.cancelled.emit("스크롤 캡처 취소됨")
             return
         if self._finalized:
             return
         self._finalized = True
         self._teardown()
-        self.cancelled.emit()
+        self.cancelled.emit("스크롤 캡처 취소됨")
 
     def _tick(self) -> None:
         if self._finalized:
@@ -181,7 +183,9 @@ class ScrollCaptureController(QObject):
             diff_score = self._diff_score(last, new_frame)
             if diff_score < MIN_DIFF_TO_KEEP:
                 self._idle_count += 1
-                if self._idle_count >= IDLE_FRAMES_TO_STOP:
+                # 첫 스크롤 전에는 안내를 읽는 중일 수 있으므로 오래 기다린다.
+                scrolled = len(self._frames) > 1
+                if self._idle_count >= (IDLE_FRAMES_TO_STOP if scrolled else WAIT_FOR_SCROLL_FRAMES):
                     self.stop()
                 return
             self._idle_count = 0
@@ -201,65 +205,7 @@ class ScrollCaptureController(QObject):
     def _diff_score(a: Image.Image, b: Image.Image) -> float:
         if a.size != b.size:
             return 999.0
-        diff = ImageChops.difference(a, b)
-        gray = diff.convert("L")
-        hist = gray.getdata()
-        total = sum(hist)
-        return total / max(1, len(hist))
-
-    @classmethod
-    def _stitch_frames(cls, frames: List[Image.Image]) -> Optional[Image.Image]:
-        if not frames:
-            return None
-        result = frames[0]
-        for nxt in frames[1:]:
-            overlap = cls._find_vertical_overlap(result, nxt)
-            new_w = max(result.width, nxt.width)
-            new_h = result.height + nxt.height - overlap
-            canvas = Image.new("RGB", (new_w, new_h), (255, 255, 255))
-            canvas.paste(result, (0, 0))
-            canvas.paste(nxt, (0, result.height - overlap))
-            result = canvas
-        return result
-
-    @staticmethod
-    def _find_vertical_overlap(top: Image.Image, bottom: Image.Image) -> int:
-        top_gray = np.asarray(top.convert("L"), dtype=np.int16)
-        bot_gray = np.asarray(bottom.convert("L"), dtype=np.int16)
-        width = min(top_gray.shape[1], bot_gray.shape[1])
-        if width <= 0:
-            return 0
-        top_gray = top_gray[:, :width]
-        bot_gray = bot_gray[:, :width]
-
-        max_overlap = min(top_gray.shape[0], bot_gray.shape[0]) - EDGE_MARGIN_PX
-        if max_overlap <= MIN_OVERLAP_PX:
-            return 0
-
-        def ratio_at(overlap: int) -> float:
-            a = top_gray[-overlap:, :]
-            b = bot_gray[:overlap, :]
-            diff = np.abs(a - b)
-            return float((diff <= PIXEL_MATCH_TOLERANCE).mean())
-
-        candidate = 0
-        for overlap in range(max_overlap, MIN_OVERLAP_PX - 1, -STITCH_STEP_COARSE):
-            if ratio_at(overlap) >= MIN_MATCH_RATIO:
-                candidate = overlap
-                break
-        if candidate == 0:
-            return 0
-
-        best_o = candidate
-        best_r = ratio_at(candidate)
-        lo = max(MIN_OVERLAP_PX, candidate - REFINE_WINDOW)
-        hi = min(max_overlap, candidate + REFINE_WINDOW)
-        for overlap in range(lo, hi + 1, STITCH_STEP_REFINE):
-            r = ratio_at(overlap)
-            if r > best_r:
-                best_r = r
-                best_o = overlap
-        return best_o
+        return ImageStat.Stat(ImageChops.difference(a, b).convert("L")).mean[0]
 
     @staticmethod
     def _pil_to_qimage(img: Image.Image) -> QImage:

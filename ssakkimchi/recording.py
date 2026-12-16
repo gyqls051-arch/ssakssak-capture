@@ -23,8 +23,10 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 
 from .capture_storage import captures_dir
+from .coords import logical_to_physical_rect, screen_physical_geometry
 from .ffmpeg_runtime import available_encoders, encoder_args, find_ffmpeg
 from .logging_setup import get_logger
 from .win_job import assign_pid as _job_assign_pid
@@ -37,6 +39,7 @@ GIF_FPS = 12
 GIF_SCALE_WIDTH = 720
 RECORDING_FPS = 30
 TEMP_PREFIX = "rec_tmp_"
+STOP_TIMEOUT_S = 30
 
 
 def _ascii_workspace_if_needed(target_dir: Path) -> Optional[Path]:
@@ -57,17 +60,16 @@ class RecordRegion:
     height: int
 
     @classmethod
-    def from_qrect(cls, rect, dpr: float) -> "RecordRegion":
-        w = max(2, int(round(rect.width() * dpr)))
-        h = max(2, int(round(rect.height() * dpr)))
-        w -= w % 2
-        h -= h % 2
-        return cls(
-            x=int(round(rect.x() * dpr)),
-            y=int(round(rect.y() * dpr)),
-            width=max(2, w),
-            height=max(2, h),
-        )
+    def from_qrect(cls, rect, screen=None) -> "RecordRegion":
+        """논리 좌표의 선택 영역 → 물리 픽셀. 배율이 다른 보조 모니터도 맞게 바꾼다."""
+        if screen is None:
+            screen = QGuiApplication.screenAt(rect.center()) or QGuiApplication.primaryScreen()
+        phys = logical_to_physical_rect(rect, screen)
+        if screen is not None:
+            # 반올림으로 화면 밖 1px이 되면 ffmpeg가 시작하지 못한다.
+            phys = phys.intersected(screen_physical_geometry(screen))
+        w, h = max(2, phys.width()), max(2, phys.height())
+        return cls(x=phys.x(), y=phys.y(), width=w - w % 2, height=h - h % 2)
 
 
 def _creation_flags() -> int:
@@ -110,7 +112,12 @@ def cleanup_stale_temp_files() -> int:
     captures_dir + 임시 workspace(%TEMP%/ssakkimchi_recording) 둘 다 본다."""
     removed = 0
     workspace = Path(tempfile.gettempdir()) / "ssakkimchi_recording"
-    for base in (captures_dir(), workspace):
+    bases = [workspace]
+    try:
+        bases.append(captures_dir())
+    except OSError:
+        log.warning("captures folder unavailable at startup")
+    for base in bases:
         if not base.exists():
             continue
         try:
@@ -255,6 +262,10 @@ class RecordingController(QObject):
     def is_active(self) -> bool:
         return self._proc is not None or self._gif_worker is not None or self._stopping
 
+    def is_saving(self) -> bool:
+        """정지한 뒤 파일을 마무리하거나 GIF로 바꾸는 중인지."""
+        return self._stopping or self._gif_worker is not None
+
     def start(self, region: RecordRegion, mode: str = "mp4") -> Optional[str]:
         if self.is_active():
             return "이미 녹화 중"
@@ -267,7 +278,10 @@ class RecordingController(QObject):
         self._mode = mode
         self._region = region
 
-        target_dir = captures_dir()
+        try:
+            target_dir = captures_dir()
+        except OSError:
+            return "녹화를 저장할 폴더를 만들 수 없습니다"
         workspace = _ascii_workspace_if_needed(target_dir)
         work_base = workspace if workspace is not None else target_dir
         self._final_dir = target_dir if workspace is not None else None
@@ -305,7 +319,8 @@ class RecordingController(QObject):
             *encoder_args(encoder),
             "-r", str(RECORDING_FPS),
             "-g", str(RECORDING_FPS * 2),
-            "-movflags", "+faststart",
+            # +faststart 금지: 정지할 때 파일 전체를 다시 써서, 크거나 느린 디스크에서는
+            # 정지 제한 시간을 넘겨 파일이 깨진다 (2.6GB 실측: 22초 → 빼면 0.4초).
             "-y",
             str(self._mp4_path),
         ]
@@ -380,7 +395,7 @@ class RecordingController(QObject):
                     except OSError:
                         pass
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=STOP_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
                     proc.terminate()
                     try:
@@ -403,7 +418,7 @@ class RecordingController(QObject):
         self._after_ffmpeg_stop()
 
     def cancel(self) -> None:
-        """동기 강제 종료. quit() 경로 전용."""
+        """동기 강제 종료. 녹화본을 지운다 — 사용자가 저장하지 않기로 한 경우에만."""
         if self._proc is not None:
             proc = self._proc
             self._proc = None
@@ -443,6 +458,12 @@ class RecordingController(QObject):
             shutil.move(str(src), str(dst))
             return dst
         except OSError:
+            log.exception("moving the recording to the captures folder failed")
+            if src.exists():  # 복사하다 만 파일은 치우고 온전한 원본을 돌려준다.
+                try:
+                    dst.unlink(missing_ok=True)
+                except OSError:
+                    pass
             return src
 
     def _after_ffmpeg_stop(self) -> None:

@@ -18,6 +18,10 @@ def settings_path() -> Path:
     return user_root() / "settings.json"
 
 
+def update_prefs_path() -> Path:
+    return user_root() / "update_prefs.json"
+
+
 _FORBIDDEN_PREFIXES = (
     "\\\\.\\",
     "\\\\?\\",

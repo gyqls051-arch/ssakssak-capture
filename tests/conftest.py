@@ -14,6 +14,27 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 import pytest
 
+from ssakkimchi import system_integration
+
+# 실제 PC의 PrtSc 설정(HKCU)을 읽거나 쓰지 않는다. app.py가 이름을 가져가기 전에 바꿔야
+# 시험이 끝난 뒤 atexit 복원까지 가짜 값에만 닿는다.
+PRTSC = {"value": None, "fail": False}
+
+
+def _write_prtsc(value):
+    if PRTSC["fail"]:
+        return False
+    PRTSC["value"] = value
+    return True
+
+
+system_integration.read_snipping_route_raw = lambda: PRTSC["value"]
+system_integration.get_prtsc_routes_to_snipping = lambda: PRTSC["value"] != 0
+system_integration.disable_snipping_route = lambda: _write_prtsc(0)
+system_integration.enable_snipping_route = lambda: _write_prtsc(1)
+system_integration.restore_snipping_route = _write_prtsc
+
+
 
 @pytest.fixture(scope="session")
 def qapp():

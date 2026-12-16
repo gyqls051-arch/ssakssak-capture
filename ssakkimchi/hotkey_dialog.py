@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .actions import action_labels, default_hotkeys
-from .hotkeys import HotkeyTester, pynput_to_qt, qt_to_pynput
+from .hotkeys import HotkeyTester, is_registrable, pynput_to_qt, qt_to_pynput
 from .tokens import COLORS, FONT_FAMILY
 
 
@@ -102,6 +102,11 @@ class _Row(QWidget):
 
     def qt_value(self) -> str:
         return self.edit.keySequence().toString(QKeySequence.PortableText)
+
+    def mark_invalid(self, invalid: bool) -> None:
+        self.status.setText("✗" if invalid else "")
+        self.status.setStyleSheet("color: #EF4444; font-size: 14px; font-weight: 700;")
+        self.status.setToolTip("전역 단축키로 쓸 수 없는 키" if invalid else "")
 
     def _run_test(self) -> None:
         combo = qt_to_pynput(self.qt_value())
@@ -221,6 +226,18 @@ class HotkeyDialog(QDialog):
 
     def _on_accept(self) -> None:
         bindings = self._collect_bindings()
+        invalid = [a for a, combo in bindings.items() if combo and not is_registrable(combo)]
+        for action, row in self._rows.items():
+            row.mark_invalid(action in invalid)
+        if invalid:
+            QMessageBox.warning(
+                self,
+                "쓸 수 없는 단축키",
+                "전역 단축키로 등록할 수 없는 키가 있어 저장하지 않았습니다:\n\n"
+                + "\n".join(f"• {self._label_for(a)} → {pynput_to_qt(bindings[a])}" for a in invalid)
+                + "\n\n✗ 표시된 줄을 다른 키로 바꾸거나 비워 주세요.",
+            )
+            return
         conflicts = self._find_conflicts(bindings)
         if conflicts:
             lines = [

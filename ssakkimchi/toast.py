@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .capture_exclude import exclude_from_capture
 from .tokens import (
     ANIM_TOAST_MS,
     COLORS,
@@ -66,6 +67,8 @@ class Toast(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.addWidget(self._label)
+        # 스크롤 캡처·녹화 중에 띄우는 안내가 결과물에 찍히지 않게 한다.
+        exclude_from_capture(self)
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)

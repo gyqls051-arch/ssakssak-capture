@@ -14,7 +14,10 @@ def captures_dir() -> Path:
 def save_image(image: QImage, kind: str = "capture") -> Optional[Path]:
     if image is None or image.isNull():
         return None
-    base = captures_dir()
+    try:
+        base = captures_dir()
+    except OSError:
+        return None
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     safe_kind = "".join(c for c in kind if c.isalnum() or c in "-_")
     path = base / f"{stamp}_{safe_kind}.png"
@@ -24,4 +27,8 @@ def save_image(image: QImage, kind: str = "capture") -> Optional[Path]:
         counter += 1
     if image.save(str(path), "PNG"):
         return path
+    try:
+        path.unlink(missing_ok=True)  # 디스크가 가득 차 쓰다 만 파일
+    except OSError:
+        pass
     return None

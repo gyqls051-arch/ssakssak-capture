@@ -47,8 +47,7 @@ DEVELOPMENT_PLAN.md §8 매트릭스 중 자동화로 검증 못 한 2건:
 
 ## ⏭️ 다음 할 일 2 — 종료 배너 (사용자가 이미지+링크 줄 예정)
 
-1. **이미지**: 받은 이미지를 `assets/exit_ad.png` 로 저장 (가로 1040px 권장, 16:9 또는 16:10).
-   - repo에 이미지도 같이 올리려면 → `.gitignore` 에서 `assets/exit_ad.png` 줄 삭제 후 `git add`.
+1. **이미지**: 지금 배너는 `assets/promo/popup_exit.png` (720×540, 2026-12-16 확정). 바꾸려면 같은 이름으로 덮어쓴다.
 2. **링크**: `ssakkimchi/exit_ad.py` 맨 위에서 `BANNER_URL = "<받은 링크>"`.
    - 싹싹김치 자체 배너로 갈 거면 `BANNER_TITLE / BANNER_SUBTITLE / BANNER_DESC / BANNER_BUTTON / BANNER_ACCENT` 도 수정.
    - 배너 끄려면 `BANNER_ENABLED = False`. 클릭/버튼 없는 단순 배너는 `BANNER_URL = ""`.

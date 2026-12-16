@@ -8,15 +8,18 @@ from PySide6.QtCore import QRect, QTimer, Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
+from .capture_exclude import exclude_from_capture
 from .capture_preview import CapturePreview
 from .capture_storage import save_image
 from .color_picker import ColorPickerOverlay
 from .distance_overlay import DistanceOverlay
 from .dock import Dock
 from .full_capture import capture_screen_image
-from .actions import default_hotkeys
+from .actions import action_labels, default_hotkeys
 from .hotkeys import HotkeyManager
 from .hotkey_dialog import HotkeyDialog
+from .paths import update_prefs_path
+from .settings import saved_elsewhere
 from .palette_panel import PalettePanel
 from .recording import RecordRegion, RecordingController, cleanup_stale_temp_files
 from .recording_pill import RecordingPill
@@ -29,9 +32,18 @@ from .system_integration import (
     restore_snipping_route,
 )
 from .version import VERSION, version_string
-from .update_check import check_for_update
+from .update_check import (
+    check_for_update,
+    clear_alert_suppression,
+    load_alert_prefs,
+    set_auto_check_enabled,
+    should_auto_check,
+    should_show_update_alert,
+    skip_update_version,
+    snooze_update_alerts,
+)
 from .update_bridge import UpdateBridge
-from .update_dialog import build_install_confirm, build_notice
+from .update_dialog import UpdateSettingsDialog, build_install_confirm, build_notice
 from .ssak_installer import Client as UpdateClient, Config as UpdateConfig
 
 
@@ -70,13 +82,17 @@ class SsakKimchiApp:
         # disable_snipping_route()로 0을 써둔 채 크래시/강제종료되면
         # PrintScreenKeyForSnippingEnabled=0 이 영구히 남아 OS의 PrtSc가
         # 먹통이 되는데, 이를 막기 위한 장치.
-        self._prtsc_original = read_snipping_route_raw()
-        self._prtsc_taken_over = False
+        # 원래 값은 끄기 전에 파일에도 적어 둔다. 복원하지 못하고 꺼졌다면
+        # 지금 레지스트리 값은 우리가 쓴 0이므로, 적어 둔 값을 원래 값으로 쓴다.
+        pending = self._data["settings"].get("prtsc_original")
+        self._prtsc_original = pending["value"] if pending else read_snipping_route_raw()
+        self._prtsc_taken_over = pending is not None
         self._prtsc_restored = False
         # 인터프리터 강제 종료/예외 경로에서도 한 번은 복원이 돌도록 atexit 등록.
         atexit.register(self._restore_prtsc_on_exit)
 
         self._dock = Dock()
+        self._dock.restore_state(self._data["settings"].get("dock", {}))
         self._panel = PalettePanel()
         self._shared_region_overlay = RegionCaptureOverlay()
         self._color_overlay = ColorPickerOverlay()
@@ -98,6 +114,7 @@ class SsakKimchiApp:
             on_quit=self.quit,
             on_record=self._toggle_record_video,
             on_gif=self._toggle_record_gif,
+            on_update_settings=self.open_update_settings,
         )
 
         self._panel.set_palette(self._data.get("palette", []))
@@ -112,6 +129,8 @@ class SsakKimchiApp:
         self._dock.prtsc_takeover_requested.connect(self.take_over_prtsc_key)
         self._dock.prtsc_release_requested.connect(self.release_prtsc_key)
         self._dock.about_requested.connect(self.show_about_dialog)
+        self._dock.update_settings_requested.connect(self.open_update_settings)
+        self._dock.state_changed.connect(self._save_dock_state)
 
         self._panel.swatch_clicked.connect(self._on_palette_swatch_clicked)
         self._panel.swatch_removed.connect(self._on_palette_swatch_removed)
@@ -139,16 +158,16 @@ class SsakKimchiApp:
     def start(self) -> None:
         cleanup_stale_temp_files()
         self._dock.show_anchored()
+        self._sync_prtsc_route()
         if not self._hotkeys.start(self._current_hotkey_bindings()):
             Toast.show_text(
                 "전역 단축키 등록 실패 — 도크/트레이로 이용해 주세요", duration_ms=3200
             )
+        elif self._hotkeys.rejected:
+            Toast.show_text(self._rejected_hotkeys_text(), duration_ms=4000)
         self._update_client.recover()
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
-        check_for_update(
-            VERSION, self.VERSION_INFO_URL,
-            self._update_bridge.received.emit, client=self._update_client,
-        )
+        self._check_updates_at_start()
         # 종료 배너의 원격 오버라이드 (promo.json) — 시작 시 미리 받아둔다
         from .exit_ad import fetch_remote_banner
         fetch_remote_banner("capture")
@@ -160,6 +179,83 @@ class SsakKimchiApp:
 
     _quitting = False
 
+    _quit_after_recording = False
+    _quit_prompt_open = False
+    _update_dialog = None
+
+    def _save_data(self) -> bool:
+        """설정 저장. 실패해도 앱은 계속 쓰고, 다음 실행에 남지 않는다고 알린다."""
+        try:
+            save_data(self._data)
+            return True
+        except OSError:
+            log.exception("saving settings failed")
+            Toast.show_text("설정을 저장하지 못했습니다 · 다음 실행 때 사라질 수 있어요",
+                            duration_ms=3200)
+            return False
+
+    def _save_dock_state(self) -> None:
+        self._data.setdefault("settings", {})["dock"] = self._dock.state()
+        self._save_data()
+
+    def _rejected_hotkeys_text(self) -> str:
+        labels = dict(action_labels())
+        names = ", ".join(labels.get(a, a) for a in self._hotkeys.rejected)
+        return f"등록하지 못한 단축키: {names}\n단축키 설정에서 다른 키로 바꿔 주세요"
+
+    def _check_updates_at_start(self) -> None:
+        """자동 확인. 꺼 두었으면 같은 파일을 한 번만 읽어 사용 중지 안내에만 쓴다."""
+        prefs = load_alert_prefs(update_prefs_path())
+        emit = self._update_bridge.received.emit
+        if should_auto_check(prefs):
+            check_for_update(
+                VERSION, self.VERSION_INFO_URL, emit, client=self._update_client, prefs=prefs,
+            )
+            return
+
+        def only_killswitch(result: dict) -> None:
+            if result.get("kind") == "killswitch":
+                emit(result)
+
+        check_for_update(VERSION, self.VERSION_INFO_URL, only_killswitch)
+
+    def check_updates_now(self) -> None:
+        """수동 확인. 자동 확인 설정이나 미뤄 둔 알림과 관계없이 결과를 보여 준다."""
+        if self._update_dialog is not None:
+            self._update_dialog.set_checking(True)
+        emit = self._update_bridge.received.emit
+        check_for_update(
+            VERSION, self.VERSION_INFO_URL, lambda d: emit({**d, "manual": True}),
+            client=self._update_client, manual=True,
+        )
+
+    def open_update_settings(self) -> None:
+        if self._update_dialog is not None:
+            self._update_dialog.raise_()
+            self._update_dialog.activateWindow()
+            return
+        dlg = UpdateSettingsDialog(VERSION, load_alert_prefs(update_prefs_path()))
+        dlg.auto_check_changed.connect(
+            lambda on: self._change_update_prefs(set_auto_check_enabled, on))
+        dlg.alerts_reset_requested.connect(
+            lambda: self._change_update_prefs(clear_alert_suppression))
+        dlg.check_requested.connect(self.check_updates_now)
+        self._update_dialog = dlg
+        try:
+            dlg.exec()
+        finally:
+            self._update_dialog = None
+
+    def _change_update_prefs(self, change, *args) -> None:
+        path = update_prefs_path()
+        try:
+            change(path, *args)
+        except OSError:
+            log.exception("saving update prefs failed")
+            Toast.show_text("업데이트 설정을 저장하지 못했습니다", duration_ms=3000)
+        if self._update_dialog is not None:
+            self._update_dialog.show_prefs(load_alert_prefs(path))
+
     def _update_busy(self) -> bool:
         return (self._recorder.is_active() or self._scroll_controller is not None
                 or self._ocr_worker is not None or self._capture_pending
@@ -169,10 +265,21 @@ class SsakKimchiApp:
         if self._quitting:
             return
         kind = d.get("kind")
-        if kind in ("new_version", "force_update"):
-            self._update_info = d
-            self._update_client.begin(d.get("latest", ""), release_tag=d.get("release_tag") or None,
-                                      sha256=d.get("sha256") or None)
+        manual = bool(d.get("manual"))
+        if manual and self._update_dialog is not None:
+            self._update_dialog.set_checking(False)
+        if kind in ("new_version", "force_update", "manual_update"):
+            prefs = load_alert_prefs(update_prefs_path())
+            if should_show_update_alert(d, prefs, manual=manual):
+                log.info("update notice: kind=%s reason=%s", kind, d.get("reason", ""))
+                self._show_update_notice(d)
+        elif manual and kind in ("uptodate", "error"):
+            text = (f"최신 버전({VERSION})을 쓰고 있습니다." if kind == "uptodate"
+                    else str(d.get("message") or "업데이트를 확인하지 못했습니다."))
+            if self._update_dialog is not None:
+                self._update_dialog.status.setText(text)
+            else:
+                Toast.show_text(text, duration_ms=2600)
         elif kind == "install_ready":
             if self._update_busy():
                 # 녹화 화면에 창이 찍히지 않게, 받아 둔 업데이트는 그대로 두고 작업이 끝나면 묻는다.
@@ -188,7 +295,7 @@ class SsakKimchiApp:
                 self._update_installing = False
         elif kind == "install_started":
             self.quit()
-        elif kind in ("manual_update", "install_error", "killswitch"):
+        elif kind in ("install_error", "killswitch"):
             if kind == "install_error":
                 self._update_installing = False
             log.info("update notice: kind=%s reason=%s", kind, d.get("reason", ""))
@@ -202,24 +309,55 @@ class SsakKimchiApp:
         if self._update_busy():
             QTimer.singleShot(3000, lambda: self._show_update_notice(d))
             return
-        build_notice(d).exec()
+        box = build_notice(d, VERSION)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is None or self._quitting:
+            return
+        if clicked is box.download_button:
+            self._update_info = d
+            self._update_client.begin(d.get("latest", ""), release_tag=d.get("release_tag") or None,
+                                      sha256=d.get("sha256") or None)
+            Toast.show_text("업데이트를 내려받는 중… 준비되면 설치할지 물어봅니다", duration_ms=3000)
+        elif clicked is box.snooze_button:
+            self._change_update_prefs(snooze_update_alerts)
+        elif clicked is box.skip_button:
+            self._change_update_prefs(skip_update_version, d.get("latest"))
+
+    def _sync_prtsc_route(self) -> bool:
+        """PrtSc를 단축키로 쓰는 동안만 Windows의 PrtSc 연결을 끈다. 실패하면 False."""
+        settings = self._data.setdefault("settings", {})
+        wanted = "<print_screen>" in self._current_hotkey_bindings().values()
+        if not wanted:
+            # 더 쓰지 않거나, 지난번에 복원하지 못하고 꺼진 경우
+            self._restore_prtsc_on_exit()
+            return True
+        if "prtsc_original" not in settings:
+            self._prtsc_original = read_snipping_route_raw()
+            settings["prtsc_original"] = {"value": self._prtsc_original}
+            self._save_data()
+        if not disable_snipping_route():
+            log.warning("PrtSc route could not be disabled")
+            if not self._prtsc_taken_over:
+                settings.pop("prtsc_original", None)
+                self._save_data()
+            return False
+        self._prtsc_taken_over = True
+        self._prtsc_restored = False
+        return True
 
     def take_over_prtsc_key(self) -> None:
         """도크 우클릭 메뉴에서 호출. PrtSc를 부분캡처로 바인딩하고 OS 라우팅 끔."""
         already = get_prtsc_routes_to_snipping() is False
-        ok = disable_snipping_route()
-        if not ok:
+        hotkeys = self._current_hotkey_bindings()
+        previous = hotkeys.get("region", "")
+        hotkeys["region"] = "<print_screen>"
+        if not self._sync_prtsc_route():
+            hotkeys["region"] = previous
             Toast.show_text("Windows 설정 변경 실패", duration_ms=2400)
             return
-        settings = self._data.setdefault("settings", {})
-        hotkeys = settings.setdefault("hotkeys", dict(default_hotkeys()))
-        hotkeys["region"] = "<print_screen>"
-        save_data(self._data)
+        self._save_data()
         hk_ok = self._hotkeys.restart(hotkeys)
-        # 우리가 라우팅을 껐음을 표시 → 종료 시 안전망 복원 대상.
-        # (핫키 등록 실패와 무관하게 레지스트리는 이미 바꿨으므로 반드시 기록)
-        self._prtsc_taken_over = True
-        self._prtsc_restored = False
         if not hk_ok:
             Toast.show_text(
                 "PrtSc 설정은 변경됐지만 단축키 등록 실패 — 단축키 설정에서 재시도",
@@ -261,9 +399,11 @@ class SsakKimchiApp:
         settings = self._data.setdefault("settings", {})
         hotkeys = settings.setdefault("hotkeys", dict(default_hotkeys()))
         defaults = default_hotkeys()
-        if hotkeys.get("region") == "<print_screen>":
-            hotkeys["region"] = defaults["region"]
-        save_data(self._data)
+        for action, combo in list(hotkeys.items()):
+            if combo == "<print_screen>":
+                hotkeys[action] = defaults.get(action, "")
+        settings.pop("prtsc_original", None)
+        self._save_data()
         hk_ok = self._hotkeys.restart(hotkeys)
         # 사용자가 명시적으로 되돌렸으므로 안전망 복원은 더 할 필요 없음.
         self._prtsc_taken_over = False
@@ -284,9 +424,13 @@ class SsakKimchiApp:
             return
         self._prtsc_restored = True
         try:
-            restore_snipping_route(self._prtsc_original)
+            if restore_snipping_route(self._prtsc_original):
+                self._prtsc_taken_over = False
+                self._data["settings"].pop("prtsc_original", None)
+                save_data(self._data)
         except Exception:
             # 종료 경로 — 실패해도 예외를 더 위로 던지지 않는다.
+            # 파일에 남은 원래 값으로 다음 실행 때 다시 복원한다.
             pass
 
     def _current_hotkey_bindings(self) -> dict:
@@ -330,14 +474,21 @@ class SsakKimchiApp:
         new_bindings = dlg.result_bindings()
         settings = self._data.setdefault("settings", {})
         settings["hotkeys"] = new_bindings
-        save_data(self._data)
+        saved = self._save_data()
+        route_ok = self._sync_prtsc_route()
         if self._hotkeys.restart(new_bindings):
-            Toast.show_text("단축키 저장됨", duration_ms=1500)
+            if self._hotkeys.rejected:
+                Toast.show_text(self._rejected_hotkeys_text(), duration_ms=4000)
+            elif not route_ok:
+                Toast.show_text("단축키 저장됨 · Windows의 PrtSc 설정은 바꾸지 못했습니다",
+                                duration_ms=3000)
+            elif saved:
+                Toast.show_text("단축키 저장됨", duration_ms=1500)
         else:
             Toast.show_text("저장은 됐지만 단축키 등록 실패 — 로그 확인", duration_ms=3000)
 
     def _hide_dock(self) -> None:
-        self._dock.hide()
+        self._dock.hide_all()
         if self._panel.isVisible():
             self._panel.hide()
             self._panel_visible = False
@@ -351,11 +502,8 @@ class SsakKimchiApp:
             self._dock.raise_()
 
     def toggle_dock(self) -> None:
-        if self._dock.isVisible():
-            self._dock.hide()
-            if self._panel.isVisible():
-                self._panel.hide()
-                self._panel_visible = False
+        if self._dock.is_shown():
+            self._hide_dock()
         else:
             self._dock.show_anchored()
 
@@ -364,7 +512,7 @@ class SsakKimchiApp:
             self._panel.hide_animated()
             self._panel_visible = False
         if self._color_active:
-            self._color_overlay.hide()
+            self._stop_color_pick()
 
     def _on_dock_clicked(self, key: str) -> None:
         if self._update_installing:
@@ -448,7 +596,7 @@ class SsakKimchiApp:
         if self._update_installing:
             return
         if self._color_active:
-            self._color_overlay.hide()
+            self._stop_color_pick()
         self._hide_dock_for_capture()
         QTimer.singleShot(80, lambda: self._begin_shared_overlay("region"))
 
@@ -472,7 +620,7 @@ class SsakKimchiApp:
     def _hide_dock_for_capture(self) -> None:
         self._capture_pending = True
         self._panel_was_visible_before_capture = self._panel.isVisible()
-        self._dock.hide()
+        self._dock.hide_all()
         if self._panel.isVisible():
             self._panel.hide()
 
@@ -486,7 +634,10 @@ class SsakKimchiApp:
             return
         QApplication.clipboard().setImage(image)
         path = save_image(image, kind=kind)
-        self._preview.show_capture(image, path, label=label)
+        self._preview.show_capture(
+            image, path, label=label,
+            saved_elsewhere=path is not None and saved_elsewhere(path),
+        )
 
     def start_full_capture(self) -> None:
         if self._update_installing:
@@ -548,13 +699,13 @@ class SsakKimchiApp:
         Toast.show_text("스크롤 캡처 영역을 드래그로 선택하세요", duration_ms=2200)
         QTimer.singleShot(180, lambda: self._begin_shared_overlay("scroll"))
 
-    def _on_scroll_region_picked(self, rect: QRect, dpr: float) -> None:
+    def _on_scroll_region_picked(self, rect: QRect, screen) -> None:
         if self._scroll_controller is not None:
             try:
                 self._scroll_controller.cancel()
             except Exception:
                 pass
-        self._scroll_controller = ScrollCaptureController(rect, dpr)
+        self._scroll_controller = ScrollCaptureController(rect, screen)
         self._scroll_controller.finished.connect(self._on_scroll_finished)
         self._scroll_controller.cancelled.connect(self._on_scroll_cancelled)
         self._scroll_controller.progress.connect(self._on_scroll_progress)
@@ -564,15 +715,20 @@ class SsakKimchiApp:
         if count > 1 and count % 4 == 0:
             Toast.show_text(f"📸 스크롤 캡처 · {count}장", duration_ms=900)
 
-    def _on_scroll_finished(self, image: QImage) -> None:
+    def _on_scroll_finished(self, image: QImage, complete: bool) -> None:
         self._scroll_controller = None
         self._restore_after_capture()
-        self._deliver_capture(image, kind="scroll", label="스크롤 캡처됨")
+        self._deliver_capture(
+            image, kind="scroll",
+            label="스크롤 캡처됨" if complete else "스크롤 캡처 · 앞부분만 저장됨")
+        if not complete:
+            Toast.show_text("겹치는 곳을 찾지 못해 이어진 곳까지만 저장했습니다\n더 천천히 스크롤해 주세요",
+                            duration_ms=4000)
 
-    def _on_scroll_cancelled(self) -> None:
+    def _on_scroll_cancelled(self, reason: str) -> None:
         self._scroll_controller = None
         self._restore_after_capture()
-        Toast.show_text("스크롤 캡처 취소됨")
+        Toast.show_text(reason, duration_ms=2600)
 
     def start_ocr_capture(self) -> None:
         if self._update_installing:
@@ -689,15 +845,15 @@ class SsakKimchiApp:
         Toast.show_text(hint, duration_ms=1800)
         QTimer.singleShot(160, lambda om=overlay_mode: self._begin_shared_overlay(om))
 
-    def _on_record_region_picked(self, rect: QRect, dpr: float) -> None:
-        self._start_recording_with_rect(rect, dpr, mode="mp4")
+    def _on_record_region_picked(self, rect: QRect, screen) -> None:
+        self._start_recording_with_rect(rect, screen, mode="mp4")
 
-    def _on_gif_region_picked(self, rect: QRect, dpr: float) -> None:
-        self._start_recording_with_rect(rect, dpr, mode="gif")
+    def _on_gif_region_picked(self, rect: QRect, screen) -> None:
+        self._start_recording_with_rect(rect, screen, mode="gif")
 
-    def _start_recording_with_rect(self, rect: QRect, dpr: float, mode: str) -> None:
+    def _start_recording_with_rect(self, rect: QRect, screen, mode: str) -> None:
         self._record_region_rect = QRect(rect)
-        region = RecordRegion.from_qrect(rect, dpr)
+        region = RecordRegion.from_qrect(rect, screen)
         err = self._recorder.start(region, mode=mode)
         if err is not None:
             self._record_mode = None
@@ -729,8 +885,13 @@ class SsakKimchiApp:
         self._record_pill.hide_pill()
         self._restore_after_capture()
         label = "GIF 저장됨" if kind == "gif" else "녹화 저장됨"
-        Toast.show_text(f"{label}\n{Path(path).name}", duration_ms=2600)
+        where = ""
+        if saved_elsewhere(Path(path)):
+            where = f"\n지정한 폴더를 쓸 수 없어 다른 곳에 저장됨: {Path(path).parent}"
+        Toast.show_text(f"{label}\n{Path(path).name}{where}", duration_ms=4000 if where else 2600)
         reveal_in_explorer(Path(path))
+        if self._quit_after_recording:
+            self.quit()
 
     def _on_recording_failed(self, message: str) -> None:
         self._record_mode = None
@@ -738,7 +899,12 @@ class SsakKimchiApp:
         self._dock.reset_active()
         self._record_pill.hide_pill()
         self._restore_after_capture()
-        Toast.show_text(message or "녹화 실패", duration_ms=3200)
+        message = message or "녹화 실패"
+        if self._quit_after_recording:
+            # 저장하고 종료하기로 했는데 저장하지 못했으므로, 조용히 꺼지지 않고 알린다.
+            self._quit_after_recording = False
+            message += "\n종료하지 않았습니다"
+        Toast.show_text(message, duration_ms=3200)
 
     def start_color_pick(self) -> None:
         if self._update_installing:
@@ -750,7 +916,7 @@ class SsakKimchiApp:
             self._open_panel(animated=True)
         self._color_active = True
         self._dock.set_active("color", True)
-        QTimer.singleShot(50, self._color_overlay.begin)
+        QTimer.singleShot(50, lambda: self._color_active and self._color_overlay.begin())
 
     def _on_color_picked(self, hex_value: str) -> None:
         clipboard = QApplication.clipboard()
@@ -770,7 +936,7 @@ class SsakKimchiApp:
         palette.insert(0, hex_value)
         palette = palette[:PALETTE_MAX_HISTORY]
         self._data["palette"] = palette
-        save_data(self._data)
+        self._save_data()
         self._panel.set_palette(palette)
 
     def _on_palette_swatch_clicked(self, hex_value: str) -> None:
@@ -780,7 +946,7 @@ class SsakKimchiApp:
         hex_upper = hex_value.upper()
         palette = [c for c in self._data.get("palette", []) if c.upper() != hex_upper]
         self._data["palette"] = palette
-        save_data(self._data)
+        self._save_data()
         self._panel.set_palette(palette)
         Toast.show_text("삭제됨")
 
@@ -832,7 +998,44 @@ class SsakKimchiApp:
         except OSError:
             Toast.show_text("내보내기 실패")
 
+    def _recording_lets_quit(self) -> bool:
+        """녹화 중이면 저장할지 묻는다. 지금 종료해도 되면 True."""
+        if not self._recorder.is_active():
+            return True
+        if self._quit_after_recording:
+            Toast.show_text("녹화를 저장하고 있습니다 · 끝나면 종료합니다", duration_ms=2000)
+            return False
+        if self._quit_prompt_open:
+            return False
+        saving = self._recorder.is_saving()
+        box = QMessageBox()
+        box.setWindowTitle("싹싹김치 캡처 종료")
+        box.setIcon(QMessageBox.Question)
+        box.setText("녹화를 저장하는 중입니다" if saving else "녹화 중입니다")
+        box.setInformativeText("저장이 끝나면 앱을 종료할까요?" if saving
+                               else "지금까지 녹화한 내용을 저장하고 앱을 종료할까요?")
+        save = box.addButton("저장하고 종료", QMessageBox.AcceptRole)
+        stay = box.addButton("종료하지 않기" if saving else "계속 녹화", QMessageBox.RejectRole)
+        box.setDefaultButton(save)
+        box.setEscapeButton(stay)
+        box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        exclude_from_capture(box)  # 묻는 창이 녹화에 찍히지 않게
+        self._quit_prompt_open = True
+        try:
+            box.exec()
+        finally:
+            self._quit_prompt_open = False
+        if box.clickedButton() is not save:
+            return False
+        if not self._recorder.is_active():  # 묻는 동안 저장이 끝났다
+            return True
+        self._quit_after_recording = True
+        self._stop_recording()
+        return False
+
     def quit(self) -> None:
+        if self._quitting or not self._recording_lets_quit():
+            return
         self._quitting = True
         try:
             # 작업이 끝나기를 기다리던 업데이트 파일을 치운다. 설치가 시작됐으면 아무 일도 하지 않는다.
@@ -862,7 +1065,7 @@ class SsakKimchiApp:
         except Exception:
             pass
         try:
-            self._dock.hide()
+            self._dock.hide_all()
         except Exception:
             pass
         try:
