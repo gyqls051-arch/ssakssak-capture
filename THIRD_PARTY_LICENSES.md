@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-싹싹김치 캡처(Ssak Kimchi Capture) 빌드 산출물에는 아래 제3자 소프트웨어가 포함되거나 함께 배포됩니다.
+싹싹김치 캡쳐 도구(Ssak Kimchi Capture) 빌드 산출물에는 아래 제3자 소프트웨어가 포함되거나 함께 배포됩니다.
 본 앱은 [싹싹김치 프리웨어 라이선스](LICENSE)로 배포하며, 아래 컴포넌트들은 각자의 라이선스 조건에 따릅니다.
 
 ---
@@ -104,6 +104,17 @@
 - **라이선스**: Modified BSD-3 (Inno Setup License)
 - **출처**: https://jrsoftware.org/isinfo.php
 - **포함 방식**: 빌드 도구로만 사용. 인스톨러 산출물에는 Inno Setup 런타임만 들어가며, 이는 자유롭게 재배포 가능.
+
+---
+
+## 11. Pretendard (글꼴)
+
+- **라이선스**: SIL Open Font License 1.1
+- **전문**: 동봉된 `_internal/assets/fonts/LICENSE.txt`
+- **저작자**: Kil Hyung-jin
+- **출처**: https://github.com/orioncactus/pretendard/tree/v1.3.9
+- **버전**: 1.3.9 (`PretendardVariable.ttf`, 고치지 않은 원본)
+- **사용 방식**: 앱 화면의 글자. 실행 중인 앱에만 등록하며 Windows에 설치하지 않습니다.
 
 ---
 

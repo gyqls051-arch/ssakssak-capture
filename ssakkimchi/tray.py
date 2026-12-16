@@ -1,9 +1,11 @@
 from typing import Callable
 
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QSystemTrayIcon
 
 from .icons import app_icon
+from .tokens import APP_NAME
+from .ui import Menu
 
 
 class TrayController:
@@ -18,10 +20,10 @@ class TrayController:
         on_update_settings: Callable[[], None] | None = None,
     ) -> None:
         self._tray = QSystemTrayIcon()
-        self._tray.setIcon(app_icon(64))
-        self._tray.setToolTip("싹싹김치 캡처")
+        self._tray.setIcon(app_icon())
+        self._tray.setToolTip(APP_NAME)
 
-        menu = QMenu()
+        menu = Menu()
 
         toggle = QAction("도크 보이기 / 숨기기", menu)
         toggle.triggered.connect(on_toggle_dock)
@@ -50,11 +52,11 @@ class TrayController:
         menu.addSeparator()
 
         if on_update_settings is not None:
-            update = QAction("업데이트 설정…", menu)
+            update = QAction("설정 · 업데이트…", menu)
             update.triggered.connect(on_update_settings)
             menu.addAction(update)
 
-        quit_action = QAction("싹싹김치 캡처 종료", menu)
+        quit_action = QAction(f"{APP_NAME} 종료", menu)
         quit_action.triggered.connect(on_quit)
         menu.addAction(quit_action)
 

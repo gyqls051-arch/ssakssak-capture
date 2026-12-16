@@ -15,10 +15,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from .capture_exclude import exclude_from_capture
 from .tokens import COLORS
 
 
 STRIP_THICKNESS = 12
+MAX_LENGTH = 160
 STRIP_RADIUS = 6
 FADE_MS = 160
 
@@ -42,6 +44,8 @@ class TuckStripWindow(QWidget):
         self.setMouseTracking(True)
 
         self._edge = "right"
+        self.setWindowTitle("도크 펼치기")
+        exclude_from_capture(self)
 
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade.setDuration(FADE_MS)
@@ -111,8 +115,8 @@ class TuckStripWindow(QWidget):
 
         path = self._build_shape_path(rect, rad)
 
-        p.setBrush(QColor(COLORS["bg_primary"]))
-        p.setPen(QPen(QColor(COLORS["border_solid"]), 1))
+        p.setBrush(QColor(COLORS["mint"]))
+        p.setPen(QPen(QColor(COLORS["line_strong"]), 1))
         p.drawPath(path)
 
         self._draw_chevron(p, rect)
@@ -150,7 +154,7 @@ class TuckStripWindow(QWidget):
         return path
 
     def _draw_chevron(self, p: QPainter, rect: QRectF) -> None:
-        pen = QPen(QColor(COLORS["text_tertiary"]), 1.4)
+        pen = QPen(QColor(COLORS["ink"]), 1.9)
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
         p.setPen(pen)

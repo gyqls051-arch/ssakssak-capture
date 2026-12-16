@@ -330,7 +330,7 @@ def test_4_reaching_the_limit_is_told(scroll):
 def test_4_exactly_the_limit_is_complete(scroll):
     app, toasts, height = scroll(120)
     assert height == 160 + 119 * 30
-    assert not any("못" in t for t in toasts) and app._preview._title.text() == "스크롤 캡처됨"
+    assert not any("못" in t for t in toasts) and app._preview._title.text() == "스크롤 캡처 저장 완료"
 
 
 # --- 5. recordings.json ---

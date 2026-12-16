@@ -6,7 +6,6 @@ from PySide6.QtCore import (
     QPoint,
     QPropertyAnimation,
     QRect,
-    QSize,
     Qt,
     QTimer,
     Signal,
@@ -23,18 +22,16 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
-    QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from .icons import make_icon, render_pixmap
+from . import ui
+from .capture_exclude import exclude_from_capture
 from .tokens import (
     ANIM_PANEL_MS,
     COLORS,
     FEEDBACK_DURATION_MS,
-    FONT_FAMILY,
     PALETTE_GRID_COLS,
     PALETTE_GRID_ROWS,
     PALETTE_MAX_VISIBLE,
@@ -59,9 +56,13 @@ class Swatch(QWidget):
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover, True)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setProperty("ring", RADIUS["swatch"])
 
     def set_hex(self, hex_value: str) -> None:
         self._hex = hex_value
+        self.setToolTip(f"{hex_value} · 누르면 복사 · 밖으로 끌거나 Delete로 삭제" if hex_value else "")
+        self.setAccessibleName(hex_value)
         self.setVisible(bool(hex_value))
         self.update()
 
@@ -102,6 +103,14 @@ class Swatch(QWidget):
         self._press_pos = None
         self._drag_started = False
 
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.clicked.emit(self._hex)
+        elif event.key() == Qt.Key_Delete:
+            self.drag_outside.emit(self._hex)
+        else:
+            super().keyPressEvent(event)
+
     def _run_drag(self) -> None:
         drag = QDrag(self)
         mime = QMimeData()
@@ -140,9 +149,9 @@ class Swatch(QWidget):
         color = QColor(self._hex) if self._hex else QColor("#FFFFFF")
         p.setBrush(color)
         if self._hovered:
-            p.setPen(QPen(QColor(0, 0, 0, 60), 1))
+            p.setPen(QPen(QColor(COLORS["ink"]), 1.5))
         else:
-            p.setPen(QPen(QColor(0, 0, 0, 25), 1))
+            p.setPen(QPen(QColor(COLORS["line_strong"]), 1))
         p.drawRoundedRect(rect, RADIUS["swatch"], RADIUS["swatch"])
         p.setOpacity(1.0)
 
@@ -182,42 +191,23 @@ class PalettePanel(QWidget):
         self._target_geom: QRect | None = None
 
     def _build_ui(self) -> None:
-        self._root = QWidget(self)
-        self._root.setObjectName("panelRoot")
-        self._root.setStyleSheet(self._stylesheet())
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self._root)
-
-        layout = QVBoxLayout(self._root)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(6)
+        exclude_from_capture(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 12)
+        layout.setSpacing(4)
 
         header = QHBoxLayout()
-        header.setContentsMargins(2, 0, 2, 0)
-        header.setSpacing(4)
-
-        title = QLabel("Palette")
-        title.setObjectName("panelTitle")
-        header.addWidget(title)
+        header.setContentsMargins(4, 0, 0, 0)
+        header.addWidget(ui.label("팔레트", 15, 760))
         header.addStretch(1)
-
-        self._collapse_btn = QPushButton()
-        self._collapse_btn.setObjectName("iconButton")
-        self._collapse_btn.setFixedSize(20, 20)
-        self._collapse_btn.setIcon(make_icon("close", size=18, color=COLORS["text_secondary"]))
-        self._collapse_btn.setIconSize(QSize(12, 12))
-        self._collapse_btn.setCursor(Qt.PointingHandCursor)
-        self._collapse_btn.setToolTip("팔레트 닫기")
-        self._collapse_btn.clicked.connect(self.collapse_requested.emit)
+        self._collapse_btn = ui.icon_button("close", "팔레트 닫기", size=32, glyph=14)
+        self._collapse_btn.clicked.connect(lambda: self.collapse_requested.emit())
         header.addWidget(self._collapse_btn)
-
         layout.addLayout(header)
 
         grid_wrap = QWidget()
         grid = QGridLayout(grid_wrap)
-        grid.setContentsMargins(0, 4, 0, 4)
+        grid.setContentsMargins(0, 0, 0, 4)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(6)
 
@@ -238,80 +228,18 @@ class PalettePanel(QWidget):
 
         layout.addWidget(grid_wrap, 1)
 
-        sep = QWidget()
-        sep.setFixedHeight(1)
-        sep.setStyleSheet(f"background: {COLORS['border_solid']};")
-        layout.addWidget(sep)
+        self._export_btn = ui.button("내보내기", "soft", icon="download")
+        self._export_btn.clicked.connect(lambda: self.export_requested.emit())
+        layout.addWidget(self._export_btn)
 
-        self._footer = QWidget()
-        footer_layout = QHBoxLayout(self._footer)
-        footer_layout.setContentsMargins(0, 2, 0, 0)
-        footer_layout.setSpacing(0)
-
-        self._export_btn = QPushButton(" Export")
-        self._export_btn.setObjectName("exportButton")
-        self._export_btn.setIcon(make_icon("download", size=18, color=COLORS["text_secondary"]))
-        self._export_btn.setIconSize(QSize(14, 14))
-        self._export_btn.setCursor(Qt.PointingHandCursor)
-        self._export_btn.clicked.connect(self.export_requested.emit)
-        footer_layout.addWidget(self._export_btn)
-
-        self._feedback_label = QLabel("")
-        self._feedback_label.setObjectName("feedbackLabel")
+        self._feedback_label = ui.label("", 14, 710, "success")
+        self._feedback_label.setFixedHeight(36)
         self._feedback_label.setAlignment(Qt.AlignCenter)
         self._feedback_label.hide()
-        footer_layout.addWidget(self._feedback_label)
+        layout.addWidget(self._feedback_label)
 
-        layout.addWidget(self._footer)
-
-    def _stylesheet(self) -> str:
-        return f"""
-        QWidget#panelRoot {{
-            background: {COLORS['bg_primary']};
-            border-radius: {RADIUS['panel']}px;
-            border: 1px solid {COLORS['border_solid']};
-        }}
-        QLabel#panelTitle {{
-            color: {COLORS['text_secondary']};
-            font-family: {FONT_FAMILY};
-            font-size: 11px;
-            font-weight: 600;
-            letter-spacing: 0.3px;
-            padding: 2px;
-        }}
-        QPushButton#iconButton {{
-            background: transparent;
-            border: none;
-            border-radius: 4px;
-        }}
-        QPushButton#iconButton:hover {{
-            background: {COLORS['bg_secondary']};
-        }}
-        QPushButton#exportButton {{
-            background: transparent;
-            color: {COLORS['text_secondary']};
-            border: none;
-            border-radius: 6px;
-            padding: 6px 10px;
-            text-align: center;
-            font-family: {FONT_FAMILY};
-            font-size: 11px;
-        }}
-        QPushButton#exportButton:hover {{
-            background: {COLORS['bg_secondary']};
-            color: {COLORS['text_primary']};
-        }}
-        QLabel#feedbackLabel {{
-            color: {COLORS['text_primary']};
-            font-family: {FONT_FAMILY};
-            font-size: 11px;
-            font-weight: 600;
-            padding: 6px 0;
-        }}
-        """
-
-    def height_for(self, dock_height: int) -> int:
-        return dock_height
+    def paintEvent(self, _event) -> None:
+        ui.paint_panel(self, "paper", RADIUS["panel"])
 
     def set_palette(self, colors: List[str]) -> None:
         visible = colors[:PALETTE_MAX_VISIBLE]
@@ -383,13 +311,14 @@ class PalettePanel(QWidget):
         self._fade.start()
 
     def _after_hide(self) -> None:
-        self.hide()
+        if self._fade.endValue() == 0.0:
+            self.hide()
 
     def _on_swatch_clicked(self, hex_value: str) -> None:
         if not hex_value:
             return
         self.swatch_clicked.emit(hex_value)
-        self._show_feedback(f"{hex_value} · copied")
+        self._show_feedback(f"{hex_value} 복사됨")
 
     def _on_swatch_drag_outside(self, hex_value: str) -> None:
         if not hex_value:

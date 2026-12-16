@@ -5,7 +5,7 @@
 ■ 방법 1) 이미지 배너
 지금 배너는 promo/popup_exit.png (720×540)이며 앱 파일에 들어 있어 인터넷이 없어도 보입니다.
 바꾸려면 같은 이름으로 덮어쓴 뒤 package.bat 를 다시 실행하세요.
-- 다이얼로그 가로 520px에 맞춰 비율 그대로 줄입니다. 작은 화면에서는 더 줄입니다.
+- 배너 가로 448px에 맞춰 비율 그대로 줄입니다. 작은 화면에서는 더 줄입니다.
 - 이미지를 읽을 수 없을 때만 텍스트 카드를 표시합니다.
 
 ■ 방법 2) 문구/링크/표시여부 바꾸기
@@ -15,7 +15,7 @@ ssakkimchi/exit_ad.py 맨 위 "★배너 설정★" 블록만 고치면 됩니�
 - BANNER_URL      : 배너/버튼 클릭 시 열 주소. ""(빈값)이면 클릭/버튼 없는 단순 안내 배너
 - BANNER_TITLE / BANNER_SUBTITLE / BANNER_DESC : 텍스트 카드 문구 (이미지 없을 때)
 - BANNER_BUTTON   : 방문 버튼 문구
-- BANNER_ACCENT   : 버튼/포인트 색 (예 "#4f46e5")
+- BANNER_ACCENT   : 텍스트 카드의 바탕색 (예 "#19181E")
 
 ※ 현재 기본값은 OFFCUT STUDIO 추천 배너입니다 (URL: https://www.offcut.dev/).
    링크는 원격 promo.json 으로 바꿀 수 없습니다.

@@ -4,41 +4,35 @@ from typing import Optional
 from PySide6.QtCore import (
     QEasingCurve,
     QPropertyAnimation,
+    QRectF,
     QSize,
     Qt,
     QTimer,
-    Signal,
 )
 from PySide6.QtGui import (
-    QColor,
     QGuiApplication,
     QImage,
     QMouseEvent,
+    QPainter,
+    QPainterPath,
     QPixmap,
 )
-from PySide6.QtWidgets import (
-    QGraphicsDropShadowEffect,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from .icons import make_icon
+from . import ui
+from .capture_exclude import exclude_from_capture
 from .shell_utils import reveal_in_explorer
-from .tokens import COLORS, FONT_FAMILY
+from .tokens import COLORS, RADIUS
 
 
-PREVIEW_MAX_W = 280
-PREVIEW_MAX_H = 200
+CARD_WIDTH = 440
+PADDING = 17
+PREVIEW_MAX_H = 240
 EDGE_MARGIN = 16
 AUTO_DISMISS_MS = 5000
 
 
 class CapturePreview(QWidget):
-    folder_requested = Signal(Path)
-
     def __init__(self) -> None:
         super().__init__()
         self.setWindowFlags(
@@ -49,10 +43,13 @@ class CapturePreview(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setWindowTitle("저장 결과")
 
         self._file_path: Optional[Path] = None
 
         self._build_ui()
+        # 미리보기가 떠 있는 동안 다시 캡처하거나 녹화해도 찍히지 않게 한다.
+        exclude_from_capture(self)
 
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
         self._fade.setDuration(180)
@@ -63,118 +60,61 @@ class CapturePreview(QWidget):
         self._dismiss_timer.timeout.connect(self._fade_out)
 
     def _build_ui(self) -> None:
-        self._card = QWidget(self)
-        self._card.setObjectName("previewCard")
-        self._card.setStyleSheet(
-            f"""
-            QWidget#previewCard {{
-                background: {COLORS['bg_primary']};
-                border: 1px solid {COLORS['border_solid']};
-                border-radius: 12px;
-            }}
-            QLabel#previewMeta {{
-                color: {COLORS['text_secondary']};
-                font-family: {FONT_FAMILY};
-                font-size: 11px;
-            }}
-            QLabel#previewTitle {{
-                color: {COLORS['text_primary']};
-                font-family: {FONT_FAMILY};
-                font-size: 12px;
-                font-weight: 600;
-            }}
-            QPushButton#previewIconBtn {{
-                background: transparent;
-                border: none;
-                border-radius: 6px;
-                padding: 4px;
-            }}
-            QPushButton#previewIconBtn:hover {{
-                background: {COLORS['bg_secondary']};
-            }}
-            """
-        )
-
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(28)
-        shadow.setColor(QColor(0, 0, 0, 50))
-        shadow.setOffset(0, 6)
-        self._card.setGraphicsEffect(shadow)
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 12)
-        outer.addWidget(self._card)
-
-        inner = QVBoxLayout(self._card)
-        inner.setContentsMargins(12, 10, 10, 10)
-        inner.setSpacing(6)
+        inner = QVBoxLayout(self)
+        inner.setContentsMargins(PADDING, PADDING, PADDING, PADDING)
+        inner.setSpacing(12)
 
         top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.setSpacing(6)
-
-        self._title = QLabel("캡처됨")
-        self._title.setObjectName("previewTitle")
+        self._title = ui.label("저장 완료", 19, 840, wrap=True)
         top_row.addWidget(self._title, 1)
-
-        self._open_btn = QPushButton()
-        self._open_btn.setObjectName("previewIconBtn")
-        self._open_btn.setIcon(make_icon("download", size=18, color=COLORS["text_secondary"]))
-        self._open_btn.setIconSize(QSize(14, 14))
-        self._open_btn.setCursor(Qt.PointingHandCursor)
-        self._open_btn.setFixedSize(22, 22)
-        self._open_btn.setToolTip("저장 폴더 열기")
-        self._open_btn.clicked.connect(self._open_folder)
-        top_row.addWidget(self._open_btn)
-
-        self._close_btn = QPushButton()
-        self._close_btn.setObjectName("previewIconBtn")
-        self._close_btn.setIcon(make_icon("close", size=18, color=COLORS["text_secondary"]))
-        self._close_btn.setIconSize(QSize(12, 12))
-        self._close_btn.setCursor(Qt.PointingHandCursor)
-        self._close_btn.setFixedSize(22, 22)
+        self._close_btn = ui.icon_button("close", "닫기")
         self._close_btn.clicked.connect(self._fade_out)
-        top_row.addWidget(self._close_btn)
-
+        top_row.addWidget(self._close_btn, alignment=Qt.AlignTop)
         inner.addLayout(top_row)
 
         self._image_label = QLabel()
         self._image_label.setAlignment(Qt.AlignCenter)
-        self._image_label.setMinimumSize(120, 60)
-        self._image_label.setCursor(Qt.PointingHandCursor)
+        self._image_label.setAccessibleName("캡처한 그림 미리보기")
+        self._image_label.setStyleSheet(
+            f"background: {COLORS['soft']}; border-radius: {RADIUS['image']}px;")
         inner.addWidget(self._image_label)
 
-        self._meta = QLabel("")
-        self._meta.setObjectName("previewMeta")
-        self._meta.setWordWrap(False)
-        inner.addWidget(self._meta)
+        bottom = QHBoxLayout()
+        bottom.setSpacing(12)
+        self._meta = ui.ElidedLabel("", 14)
+        bottom.addWidget(self._meta, 1)
+        self._open_btn = ui.button("저장 폴더 열기", "soft", icon="folder")
+        self._open_btn.clicked.connect(self._open_folder)
+        bottom.addWidget(self._open_btn, alignment=Qt.AlignBottom)
+        inner.addLayout(bottom)
 
-    def show_capture(self, image: QImage, file_path: Optional[Path], label: str = "캡처됨",
+    def paintEvent(self, _event) -> None:
+        ui.paint_panel(self, "paper", RADIUS["dialog"])
+
+    def show_capture(self, image: QImage, file_path: Optional[Path], label: str = "저장 완료",
                      saved_elsewhere: bool = False) -> None:
         self._file_path = file_path
-        self._title.setText(label)
+        self._title.setText(label if file_path is not None else "파일로 저장하지 못했습니다")
 
-        pix = QPixmap.fromImage(image).scaled(
-            PREVIEW_MAX_W,
-            PREVIEW_MAX_H,
-            Qt.KeepAspectRatio,
-            Qt.SmoothTransformation,
-        )
-        self._image_label.setPixmap(pix)
-        self._image_label.setFixedSize(pix.size())
+        screen = QGuiApplication.primaryScreen()
+        room = screen.availableGeometry().size() if screen is not None else QSize(1920, 1040)
+        # 작은 화면에서는 그림이 일하는 자리를 덮지 않게 함께 줄어든다.
+        width = min(CARD_WIDTH, max(300, room.width() // 3))
+        self.setFixedWidth(width)
+        self._show_image(image, QSize(width - PADDING * 2, min(PREVIEW_MAX_H, room.height() // 4)))
 
         if file_path is not None:
-            text = f"📁 {file_path.name}"
+            text = file_path.name
             if saved_elsewhere:
                 text = f"지정한 폴더를 쓸 수 없어 기본 폴더에 저장됨\n{file_path.parent}\n{text}"
             self._meta.setText(text)
-            self._open_btn.setEnabled(True)
             self._open_btn.show()
         else:
-            self._meta.setText("파일 저장 실패 · 저장 폴더와 남은 용량을 확인해 주세요\n📋 클립보드에는 복사됨")
+            self._meta.setText("파일 저장 실패\n저장 폴더와 남은 용량을 확인해 주세요\n클립보드에는 복사됨")
             self._open_btn.hide()
 
-        self.adjustSize()
+        self.layout().activate()
+        self.setFixedHeight(self.layout().totalHeightForWidth(width))
         self._place_bottom_right()
 
         if not self.isVisible():
@@ -187,6 +127,27 @@ class CapturePreview(QWidget):
         self._fade.start()
 
         self._dismiss_timer.start(AUTO_DISMISS_MS)
+
+    def _show_image(self, image: QImage, room: QSize) -> None:
+        """비율을 지켜 줄이고 모서리를 둥글린다. 작은 그림은 키우지 않는다."""
+        ratio = self.devicePixelRatioF()
+        pixels = room * ratio
+        fits = image.width() <= pixels.width() and image.height() <= pixels.height()
+        pix = QPixmap.fromImage(image if fits else image.scaled(
+            pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        rounded = QPixmap(pix.size())
+        rounded.fill(Qt.transparent)
+        p = QPainter(rounded)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        radius = min(RADIUS["image"] * ratio, pix.width() / 6, pix.height() / 6)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(rounded.rect()), radius, radius)
+        p.setClipPath(clip)
+        p.drawPixmap(0, 0, pix)
+        p.end()
+        rounded.setDevicePixelRatio(ratio)
+        self._image_label.setPixmap(rounded)
+        self._image_label.setFixedSize(room.width(), max(64, round(pix.height() / ratio)))
 
     def _place_bottom_right(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -213,7 +174,9 @@ class CapturePreview(QWidget):
         self._fade.start()
 
     def _after_fade(self) -> None:
-        self.hide()
+        # 사라지는 도중에 새 캡처가 나타나면 그대로 둔다.
+        if self._fade.endValue() == 0.0:
+            self.hide()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.LeftButton:

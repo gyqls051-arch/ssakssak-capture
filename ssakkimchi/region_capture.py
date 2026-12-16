@@ -1,7 +1,6 @@
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
-    QFont,
     QImage,
     QPainter,
     QPen,
@@ -9,12 +8,13 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from . import ui
 from .capture_core import active_screen_info, grab_qimage
 from .coords import screen_physical_geometry
-from .tokens import FONT_FAMILY
+from .tokens import COLORS
 
 
-DIM_COLOR = QColor(0, 0, 0, 90)
+DIM_COLOR = QColor(25, 24, 30, 110)
 
 
 class RegionCaptureOverlay(QWidget):
@@ -161,10 +161,11 @@ class RegionCaptureOverlay(QWidget):
                 # (얼린 픽스맵 부분 재드로우보다 좌표 모호성이 없음)
                 self._dim_outside(painter, rect)
 
-            pen = QPen(QColor(255, 255, 255, 235), 1)
-            painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
-            painter.drawRect(rect)
+            painter.setPen(QPen(QColor(COLORS["ink"]), 1))
+            painter.drawRect(rect.adjusted(-3, -3, 2, 2))
+            painter.setPen(QPen(QColor(COLORS["mint"]), 2))
+            painter.drawRect(rect.adjusted(-1, -1, 1, 1))
 
             self._draw_size_badge(painter, rect)
         else:
@@ -190,46 +191,15 @@ class RegionCaptureOverlay(QWidget):
                 painter.fillRect(r, DIM_COLOR)
 
     def _draw_hint(self, painter: QPainter) -> None:
-        text = "Drag to capture · Esc to cancel"
-        font = QFont()
-        font.setFamily(FONT_FAMILY.split(",")[0].strip().strip('"'))
-        font.setPixelSize(13)
-        painter.setFont(font)
-        metrics = painter.fontMetrics()
-        w = metrics.horizontalAdvance(text) + 24
-        h = 28
-        x = (self.width() - w) // 2
-        y = self.height() - h - 64
-        bg = QRect(x, y, w, h)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 235))
-        painter.drawRoundedRect(bg, 8, 8)
-        painter.setPen(QColor(26, 26, 26))
-        painter.drawText(bg, Qt.AlignCenter, text)
+        ui.paint_capsule(painter, "드래그해서 영역을 고르세요 · Esc 취소",
+                         QPoint(self.width() // 2, self.height() - 78), self.rect())
 
     def _draw_size_badge(self, painter: QPainter, rect: QRect) -> None:
-        text = f"{rect.width()} × {rect.height()}"
-        font = QFont()
-        font.setFamily(FONT_FAMILY.split(",")[0].strip().strip('"'))
-        font.setPixelSize(11)
-        painter.setFont(font)
-        metrics = painter.fontMetrics()
-        pad_x, pad_y = 6, 3
-        w = metrics.horizontalAdvance(text) + pad_x * 2
-        h = metrics.height() + pad_y * 2
-
-        bx = rect.x()
-        by = rect.y() - h - 4
-        if by < self.rect().y() + 2:
-            by = rect.y() + 4
-            bx = rect.x() + 4
-        badge = QRect(bx, by, w, h)
-
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 235))
-        painter.drawRoundedRect(badge, 4, 4)
-        painter.setPen(QColor(26, 26, 26))
-        painter.drawText(badge, Qt.AlignCenter, text)
+        y = rect.y() - 26
+        if y < 22:  # 위쪽에 자리가 없으면 선택 영역 안에 둔다
+            y = rect.y() + 26
+        ui.paint_capsule(painter, f"{rect.width()} × {rect.height()}",
+                         QPoint(rect.x() + 48, y), self.rect(), px=13)
 
     def _crop_frozen(self, frozen: QImage, local_rect: QRect) -> QImage:
         """얼린 프레임(활성 화면의 물리 픽셀)에서 논리 선택 영역을 크롭.

@@ -4,7 +4,7 @@
 배너를 바꾸려면 아래 ★배너 설정★ 블록만 고치면 됩니다 (코드 수정 불필요).
 
 - assets/<BANNER_IMAGE> 이미지를 배너로 표시 (클릭 시 BANNER_URL 열림). 앱 파일에 들어 있어 인터넷이 없어도 보인다.
-- 이미지를 읽을 수 없으면 BANNER_TITLE/SUBTITLE/DESC 로 텍스트 그라데이션 카드 표시(fallback).
+- 이미지를 읽을 수 없으면 BANNER_TITLE/SUBTITLE/DESC 로 글 배너 표시(fallback).
 - BANNER_ENABLED = False 로 두면 종료 시 팝업이 아예 안 뜸.
 - BANNER_URL = "" 로 두면 클릭/[방문] 버튼 없이 단순 안내 배너로 동작.
 """
@@ -21,23 +21,19 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPixmap
-from PySide6.QtWidgets import (
-    QDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QVBoxLayout,
-)
+from PySide6.QtCore import QRectF, QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
+
+from . import ui
+from .tokens import APP_NAME, COLORS
 
 
 # ════════════════════════ ★배너 설정★ (여기만 고치면 됨) ════════════════════════
 # 종료 시 팝업 배너를 띄울지. False면 조용히 종료.
 BANNER_ENABLED = True
 
-# 배너 이미지 (assets/ 폴더 기준). 다이얼로그 가로 520px에 맞춰 비율 그대로 줄인다.
+# 배너 이미지 (assets/ 폴더 기준). 다이얼로그 가로 448px에 맞춰 비율 그대로 줄인다.
 # 원본: 싹싹김치 비디오 다운로더/web_ui/popup_exit.png (720×540)
 BANNER_IMAGE = "promo/popup_exit.png"
 BANNER_ALT = "광고: OFFCUT 사이트 열기"            # 화면 낭독기가 읽는 대체 텍스트
@@ -52,10 +48,10 @@ BANNER_TITLE = "OFFCUT STUDIO"                   # 큰 제목
 BANNER_SUBTITLE = "Premiere Pro 컷편집 가속기"    # 부제
 BANNER_DESC = (                                  # 설명 (\n 으로 줄바꿈)
     "자동 컷 · 자막 · AI 캡션 · 클립 라이브러리\n"
-    "싹싹김치 캡처 사용자에게 추천드려요"
+    "프리미어 프로로 편집하는 분께 추천합니다"
 )
 BANNER_BUTTON = "OFFCUT STUDIO 보러가기 →"        # 방문 버튼 문구
-BANNER_ACCENT = "#4f46e5"                         # 버튼/포인트 색 (hex)
+BANNER_ACCENT = "#19181E"                         # 이미지가 없을 때 글 배너의 바탕색 (hex)
 AD_BADGE = "추천 도구 · AD"                        # 항상 보이는 광고 표시
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -175,19 +171,8 @@ def _cfg(key: str, default):
     return v
 
 
-AD_WIDTH = 520
-_AROUND_IMAGE_PX = 150  # 창 제목 · AD 표시 · 단추 줄이 차지하는 높이
-
-
-def _shade(hex_color: str, factor: float) -> str:
-    """hex 색을 factor(<1 어둡게)만큼 조정. 버튼 hover/pressed 색 자동 생성용."""
-    try:
-        h = hex_color.lstrip("#")
-        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-        r, g, b = (max(0, min(255, int(c * factor))) for c in (r, g, b))
-        return f"#{r:02x}{g:02x}{b:02x}"
-    except Exception:
-        return hex_color
+AD_WIDTH = 448
+_AROUND_IMAGE_PX = 150  # 창 제목 · AD 표시와 단추 줄이 차지하는 높이
 
 
 def _asset_dir() -> Path:
@@ -208,44 +193,48 @@ def _load_ad_image() -> QPixmap:
 
 def _fit(image: QSize, room: QSize) -> QSize:
     """비율을 지키면서 다이얼로그 폭과 화면 안에 들어가는 크기 (논리 px)."""
-    limit = QSize(min(AD_WIDTH, room.width() - 32), room.height() - _AROUND_IMAGE_PX)
+    limit = QSize(min(AD_WIDTH, room.width() - 56), room.height() - _AROUND_IMAGE_PX)
     return image.scaled(limit.expandedTo(QSize(160, 120)), Qt.KeepAspectRatio)
 
 
-class ExitAdDialog(QDialog):
+def _rounded(image: QPixmap, radius: float) -> QPixmap:
+    out = QPixmap(image.size())
+    out.fill(Qt.transparent)
+    clip = QPainterPath()
+    clip.addRoundedRect(QRectF(out.rect()), radius, radius)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setClipPath(clip)
+    p.drawPixmap(0, 0, image)
+    p.end()
+    return out
+
+
+class ExitAdDialog(ui.Dialog):
     def __init__(self, parent=None) -> None:
-        super().__init__(parent)
+        super().__init__(APP_NAME, parent=parent)
         self.setWindowTitle(_cfg('title', BANNER_WINDOW_TITLE))
-        self.setWindowFlags(
-            Qt.Dialog | Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint
-        )
+        self.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         self.setModal(True)
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        badge = QLabel(AD_BADGE)
-        badge.setObjectName("AdBadge")
-        badge.setStyleSheet("background: #ffffff; color: #4a5568; padding: 8px 16px; font-size: 12px;")
-        root.addWidget(badge)
+        self.body.setContentsMargins(20, 14, 20, 18)
 
         image = _load_ad_image()
         if image.isNull():
-            self.setFixedWidth(AD_WIDTH)
-            self._build_text_section(root)
+            self._build_text_section()
         else:
-            self._build_image_section(root, image)
+            self._build_image_section(image)
+        self.body.addSpacing(14)
+        self._build_button_row()
+        self.body.setSizeConstraint(QVBoxLayout.SetFixedSize)
 
-        self._build_button_row(root)
-
-    def _build_image_section(self, root: QVBoxLayout, image: QPixmap) -> None:
+    def _build_image_section(self, image: QPixmap) -> None:
         screen = QGuiApplication.primaryScreen()
         size = _fit(image.size(), screen.availableGeometry().size())
         # 배율이 높은 화면에서도 흐리지 않게 실제 픽셀 수만큼 남기되, 원본보다 키우지는 않는다.
         pixels = min(image.width(), round(size.width() * screen.devicePixelRatio()))
-        shown = image.scaledToWidth(pixels, Qt.SmoothTransformation)
-        shown.setDevicePixelRatio(pixels / size.width())
+        ratio = pixels / size.width()
+        shown = _rounded(image.scaledToWidth(pixels, Qt.SmoothTransformation), 16 * ratio)
+        shown.setDevicePixelRatio(ratio)
         label = QLabel()
         label.setObjectName("AdImage")
         label.setPixmap(shown)
@@ -256,107 +245,47 @@ class ExitAdDialog(QDialog):
             label.setCursor(Qt.PointingHandCursor)
             label.mousePressEvent = lambda _e: self._open_link()
         # 아주 작은 화면에서는 단추 줄이 이미지보다 넓을 수 있다.
-        root.addWidget(label, alignment=Qt.AlignHCenter)
-        root.setSizeConstraint(QVBoxLayout.SetFixedSize)
+        self.body.addWidget(label, alignment=Qt.AlignHCenter)
 
-    def _build_text_section(self, root: QVBoxLayout) -> None:
+    def _build_text_section(self) -> None:
         card = QFrame()
         card.setObjectName("AdCard")
         card.setStyleSheet(
-            """
-            QFrame#AdCard {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #1a1a2e, stop:0.5 #16213e, stop:1 #0f3460);
-            }
-            """
-        )
-        card.setFixedHeight(280)
+            f"QFrame#AdCard {{ background: {_cfg('accent', BANNER_ACCENT)}; border-radius: 16px; }}")
+        card.setFixedSize(AD_WIDTH, 220)
         if BANNER_URL:
             card.setCursor(Qt.PointingHandCursor)
             card.mousePressEvent = lambda _e: self._open_link()
+        box = QVBoxLayout(card)
+        box.setContentsMargins(28, 24, 28, 24)
+        box.setSpacing(8)
+        box.addStretch(1)
+        # 원격 subtitle은 쓰지 않는다. 광고 표시는 AD_BADGE가 맡는다.
+        for text, px, weight in ((_cfg('title', BANNER_TITLE), 28, 840), (BANNER_SUBTITLE, 16, 710),
+                                 (_cfg('desc', BANNER_DESC), 14, 560)):
+            box.addWidget(ui.label(text, px, weight, "on_ink", wrap=True))
+        box.addStretch(1)
+        self.body.addWidget(card)
 
-        cl = QVBoxLayout(card)
-        cl.setAlignment(Qt.AlignCenter)
-        cl.setContentsMargins(40, 32, 40, 32)
-        cl.setSpacing(0)
-
-        brand = QLabel(_cfg('title', BANNER_TITLE))
-        bf = QFont()
-        bf.setPointSize(30)
-        bf.setBold(True)
-        bf.setLetterSpacing(QFont.AbsoluteSpacing, 2)
-        brand.setFont(bf)
-        brand.setAlignment(Qt.AlignCenter)
-        brand.setStyleSheet("color: #ffffff;")
-
-        tagline = QLabel(BANNER_SUBTITLE)  # 원격 subtitle은 쓰지 않는다. 광고 표시는 AD_BADGE가 맡는다.
-        tf = QFont()
-        tf.setPointSize(13)
-        tagline.setFont(tf)
-        tagline.setAlignment(Qt.AlignCenter)
-        tagline.setStyleSheet("color: #a5b4fc; margin-top: 6px;")
-
-        desc = QLabel(_cfg('desc', BANNER_DESC))
-        desc.setAlignment(Qt.AlignCenter)
-        desc.setStyleSheet("color: #cbd5e0; margin-top: 18px; line-height: 1.6;")
-
-        for label in (brand, tagline, desc):
-            label.setTextFormat(Qt.PlainText)
-            label.setWordWrap(True)
-
-        cl.addWidget(brand)
-        cl.addSpacing(6)
-        cl.addWidget(tagline)
-        cl.addSpacing(16)
-        cl.addWidget(desc)
-
-        root.addWidget(card)
-
-    def _build_button_row(self, root: QVBoxLayout) -> None:
-        row = QFrame()
-        row.setStyleSheet("background: #ffffff;")
-        rl = QHBoxLayout(row)
-        rl.setContentsMargins(16, 14, 16, 14)
-        rl.setSpacing(8)
-
-        close_btn = QPushButton("닫기")
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet(
-            """
-            QPushButton {
-                background: #e2e8f0; color: #2d3748;
-                border: none; padding: 10px 20px;
-                border-radius: 6px; font-size: 13px;
-            }
-            QPushButton:hover { background: #cbd5e0; }
-            """
-        )
-        close_btn.clicked.connect(self.accept)
-        close_btn.setDefault(True)
-        close_btn.setFocus()
-
-        rl.addStretch()
-        rl.addWidget(close_btn)
-
+    def _build_button_row(self) -> None:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        badge = ui.label(AD_BADGE, 13, 710, "mute")
+        badge.setObjectName("AdBadge")
+        badge.setStyleSheet(
+            f"color: {COLORS['mute']}; border: 1px solid {COLORS['input_line']}; border-radius: 6px; padding: 2px 6px;")
+        row.addWidget(badge, alignment=Qt.AlignVCenter)
+        row.addStretch(1)
         if BANNER_URL:
-            visit_btn = QPushButton(_cfg('button', BANNER_BUTTON))
-            visit_btn.setCursor(Qt.PointingHandCursor)
-            visit_btn.setAutoDefault(False)
-            visit_btn.setStyleSheet(
-                f"""
-                QPushButton {{
-                    background: {_cfg('accent', BANNER_ACCENT)}; color: white;
-                    border: none; padding: 10px 20px;
-                    border-radius: 6px; font-size: 13px; font-weight: bold;
-                }}
-                QPushButton:hover {{ background: {_shade(_cfg('accent', BANNER_ACCENT), 0.85)}; }}
-                QPushButton:pressed {{ background: {_shade(_cfg('accent', BANNER_ACCENT), 0.7)}; }}
-                """
-            )
-            visit_btn.clicked.connect(self._open_link)
-            rl.addWidget(visit_btn)
-
-        root.addWidget(row)
+            visit = ui.button(_cfg('button', BANNER_BUTTON), "line", 44)
+            visit.clicked.connect(self._open_link)
+            row.addWidget(visit)
+        close = ui.button("닫기", "black", 44, px=16)
+        close.clicked.connect(self.accept)
+        close.setDefault(True)
+        row.addWidget(close)
+        self.body.addLayout(row)
+        close.setFocus()
 
     def _open_link(self) -> None:
         if BANNER_URL:

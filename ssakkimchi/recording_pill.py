@@ -1,23 +1,32 @@
-"""녹화 중에 화면 상단에 떠 있는 작은 컨트롤 위젯.
+"""녹화 중에 화면 위쪽에 떠 있는 작은 표시. 시간과 정지 단추만 있다.
 
-● REC 00:12  ⏹
-모달이 아니고, 도크와 별개의 항상-위 표시. 클릭으로 정지 가능.
-입력은 받지만 자체적으론 글로벌 정지 핫키 케어 안 함 (app.py에서 핫키 트리거 시 stop 호출).
-"""
+모달이 아니고, 도크와 별개의 항상-위 표시. 캡처·녹화 결과에는 찍히지 않는다.
+전역 정지 단축키는 app.py가 맡는다."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication
-from PySide6.QtWidgets import (
-    QGraphicsDropShadowEffect,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QWidget,
-)
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 
+from . import ui
+from .capture_exclude import exclude_from_capture
 from .icons import make_icon
-from .tokens import COLORS, FONT_FAMILY, RADIUS
+from .tokens import COLORS
+
+
+class _Dot(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(12, 12)
+        self.on = True
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(Qt.NoPen)
+        p.setOpacity(1.0 if self.on else 0.3)
+        p.setBrush(QColor(COLORS["rec"]))
+        p.drawEllipse(self.rect())
 
 
 class RecordingPill(QWidget):
@@ -33,111 +42,73 @@ class RecordingPill(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setProperty("darkSurface", True)
+        self.setWindowTitle("녹화 중")
+        self.setFixedHeight(54)
 
-        root = QWidget(self)
-        root.setObjectName("recPillRoot")
-        root.setStyleSheet(self._stylesheet())
-
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(root)
-
-        shadow = QGraphicsDropShadowEffect(root)
-        shadow.setBlurRadius(20)
-        shadow.setColor(QColor(0, 0, 0, 70))
-        shadow.setOffset(0, 4)
-        root.setGraphicsEffect(shadow)
-
-        row = QHBoxLayout(root)
-        row.setContentsMargins(12, 6, 8, 6)
-        row.setSpacing(8)
-
-        self._dot = QLabel("●")
-        self._dot.setObjectName("recPillDot")
-        self._dot.setAlignment(Qt.AlignVCenter | Qt.AlignHCenter)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(22, 8, 8, 8)
+        row.setSpacing(12)
+        self._dot = _Dot()
         row.addWidget(self._dot)
+        self._what = ui.label("녹화 중", 17, 760, "on_ink")
+        row.addWidget(self._what)
+        self._time = ui.label("00:00", 17, 760, "on_ink")
+        row.addWidget(self._time)
+        row.addSpacing(4)
 
-        self._label = QLabel("REC 00:00")
-        self._label.setObjectName("recPillLabel")
-        self._label.setAlignment(Qt.AlignVCenter | Qt.AlignHCenter)
-        row.addWidget(self._label)
-
-        self._stop_btn = QPushButton()
-        self._stop_btn.setObjectName("recPillStop")
-        self._stop_btn.setFixedSize(26, 26)
-        self._stop_btn.setIconSize(QSize(12, 12))
-        self._stop_btn.setIcon(make_icon("stop", size=12, color="#FFFFFF"))
-        self._stop_btn.setCursor(Qt.PointingHandCursor)
-        self._stop_btn.setToolTip("녹화 정지")
-        self._stop_btn.clicked.connect(self.stop_clicked.emit)
+        self._stop_btn = ui.icon_button("stop", "녹화 정지", size=38, glyph=18)
+        self._stop_btn.setIcon(make_icon("stop", size=18, color=COLORS["on_ink"]))
+        self._stop_btn.setStyleSheet(
+            f"QToolButton {{ background: {COLORS['stop']}; border: none; border-radius: 19px; }}"
+            f"QToolButton:hover {{ background: {COLORS['stop_hover']}; }}")
+        self._stop_btn.clicked.connect(lambda: self.stop_clicked.emit())
         row.addWidget(self._stop_btn)
 
         self._blink = QTimer(self)
         self._blink.setInterval(550)
         self._blink.timeout.connect(self._toggle_dot)
-        self._dot_on = True
+        exclude_from_capture(self)
 
-        self.adjustSize()
-
-    def _stylesheet(self) -> str:
-        return f"""
-        QWidget#recPillRoot {{
-            background: rgba(20, 20, 22, 235);
-            border-radius: 18px;
-            border: 1px solid rgba(255, 255, 255, 30);
-        }}
-        QLabel#recPillDot {{
-            color: #EF4444;
-            font-family: {FONT_FAMILY};
-            font-size: 15px;
-            min-width: 14px;
-        }}
-        QLabel#recPillLabel {{
-            color: #F5F5F7;
-            font-family: {FONT_FAMILY};
-            font-size: 13px;
-            font-weight: 600;
-            letter-spacing: 0.3px;
-        }}
-        QPushButton#recPillStop {{
-            background: #EF4444;
-            border: none;
-            border-radius: 13px;
-        }}
-        QPushButton#recPillStop:hover {{
-            background: #DC2626;
-        }}
-        QPushButton#recPillStop:pressed {{
-            background: #B91C1C;
-        }}
-        """
+    def paintEvent(self, _event) -> None:
+        ui.paint_panel(self, "ink", self.height() / 2 - 1, "line_on_ink")
 
     def show_for(self, mode: str, region: QRect | None = None) -> None:
-        prefix = "GIF" if mode == "gif" else "REC"
-        self._label.setText(f"{prefix} 00:00")
-        self._dot_on = True
-        self._dot.setStyleSheet("color: #EF4444;")
+        self._what.setText("GIF 녹화 중" if mode == "gif" else "녹화 중")
+        self._stop_btn.show()
+        self.layout().setContentsMargins(22, 8, 8, 8)
+        self._time.show()
+        self.update_elapsed(0)
+        self._dot.on = True
         self.adjustSize()
         self._place_smart(region)
         self.show()
         self.raise_()
         self._blink.start()
 
+    def show_saving(self) -> None:
+        """정지를 누른 뒤 저장과 변환이 끝날 때까지."""
+        self._what.setText("저장하는 중…")
+        self._time.hide()
+        self._stop_btn.hide()
+        self.layout().setContentsMargins(22, 8, 22, 8)
+        middle = self.geometry().center().x()
+        self.adjustSize()
+        self.move(middle - self.width() // 2, self.y())
+
     def update_elapsed(self, seconds: int) -> None:
-        mm = seconds // 60
-        ss = seconds % 60
-        text = self._label.text().split()[0]
-        self._label.setText(f"{text} {mm:02d}:{ss:02d}")
+        text = f"{seconds // 60:02d}:{seconds % 60:02d}"
+        # 숫자 폭이 달라 표시가 좌우로 흔들리지 않게 가장 넓은 숫자 폭으로 잡아 둔다.
+        self._time.setMinimumWidth(QFontMetrics(self._time.font()).horizontalAdvance("0" * (len(text) - 1) + ":") + 2)
+        self._time.setText(text)
 
     def hide_pill(self) -> None:
         self._blink.stop()
         self.hide()
 
     def _toggle_dot(self) -> None:
-        self._dot_on = not self._dot_on
-        self._dot.setStyleSheet(
-            f"color: {'#EF4444' if self._dot_on else 'rgba(239, 68, 68, 60)'};"
-        )
+        self._dot.on = not self._dot.on
+        self._dot.update()
 
     def _place_smart(self, region: QRect | None) -> None:
         """녹화 영역과 안 겹치게, 영역이 있는 화면 위에 배치.
