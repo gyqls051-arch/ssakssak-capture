@@ -38,6 +38,8 @@ def main():
     # 이벤트 루프 종료 직전에도 PrtSc 레지스트리 안전망 복원을 보장.
     # (OS 로그오프 등으로 quit()을 안 거치고 app이 내려가는 경로 대비)
     app.aboutToQuit.connect(ssakkimchi._restore_prtsc_on_exit)
+    # 같은 경로에서 녹화 중이던 영상도 열리는 파일로 마무리한다.
+    app.aboutToQuit.connect(ssakkimchi._recorder.cancel)
 
     def handle_other_launch(_message: str) -> None:
         ssakkimchi.bring_to_front()

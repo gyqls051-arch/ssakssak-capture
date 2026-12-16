@@ -47,7 +47,7 @@ def test_early_death_walks_through_every_fallback(monkeypatch, tmp_path):
         return DeadProcess()
     monkeypatch.setattr(recording.subprocess, "Popen", popen)
     controller, errors = recording.RecordingController(), []
-    controller.failed.connect(errors.append)
+    controller.failed.connect(lambda message, _kept: errors.append(message))
     assert controller.start(recording.RecordRegion(0, 0, 64, 64)) is None
     for _ in range(10):
         controller._on_tick()
