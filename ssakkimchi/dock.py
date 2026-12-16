@@ -6,7 +6,6 @@ from PySide6.QtCore import (
     QPoint,
     QPropertyAnimation,
     QRect,
-    QSize,
     Qt,
     QTimer,
     Signal,
@@ -14,6 +13,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QFontMetrics,
     QGuiApplication,
     QMouseEvent,
     QPainter,
@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QFileDialog,
     QHBoxLayout,
-    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -31,111 +30,58 @@ from PySide6.QtWidgets import (
 import os
 import subprocess
 
+from . import ui
+from .capture_exclude import exclude_from_capture
 from .settings import get_captures_dir, set_captures_dir
 from .toast import Toast
 
 from .hover_label import DockHoverLabel
-from .icons import make_icon
-from .tuck_strip import TuckStripWindow, STRIP_THICKNESS
-from .tokens import (
-    COLORS,
-    DOCK_EDGE_MARGIN,
-    DOCK_PADDING,
-    DOCK_WIDTH,
-    FONT_FAMILY,
-    ICON_BTN_SIZE,
-    ICON_GAP,
-    ICON_SVG_SIZE,
-    RADIUS,
-    SEPARATOR_HEIGHT,
+from .icons import app_icon, make_icon
+from .tuck_strip import MAX_LENGTH, STRIP_THICKNESS, TuckStripWindow
+from .tokens import APP_NAME, COLORS, DOCK_EDGE_MARGIN, RADIUS
+
+
+@dataclass(frozen=True)
+class DockSize:
+    """도크 한 벌의 치수. 화면에 다 들어가는 것 가운데 가장 큰 것을 쓴다."""
+
+    labels: bool
+    button: int      # 가로 도크에서는 단추 높이, 세로 도크에서는 단추 높이
+    width: int       # 세로 도크의 단추 폭. 가로 도크에서는 글자 폭에 맞춘다
+    icon: int
+    text: int
+    logo: int
+    padding: int
+    gap: int
+    separator: int
+
+
+_HORIZONTAL = (
+    DockSize(True, 70, 0, 25, 14, 46, 12, 3, 13),
+    DockSize(False, 44, 44, 24, 0, 36, 8, 2, 11),
+    DockSize(False, 34, 34, 20, 0, 30, 7, 0, 7),
 )
-
-
-HOVER_ICON_SIZE = 26
-HOVER_ANIM_MS = 140
-
-HANDLE_HEIGHT = 18
-HANDLE_DOT_DIAM = 2
-HANDLE_DOT_GAP = 4
-HANDLE_DOT_ROWS = 2
-HANDLE_DOT_COLS = 3
+_VERTICAL = (
+    DockSize(True, 57, 92, 23, 13, 44, 10, 2, 11),
+    DockSize(False, 44, 44, 24, 0, 36, 8, 2, 11),
+    DockSize(False, 32, 32, 19, 0, 28, 7, 0, 7),
+)
+_TUCK = 32
 
 
 class DockHandle(QWidget):
-    context_menu_requested = Signal(QPoint)
-    drag_ended = Signal()
+    """앱 아이콘. 여기나 도크의 빈 곳을 끌어 옮긴다."""
 
-    def __init__(self, orientation: str = "vertical", parent: QWidget | None = None) -> None:
+    def __init__(self, size: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._orientation = orientation
-        self.set_orientation(orientation)
+        self.setFixedSize(size, size)
         self.setCursor(Qt.SizeAllCursor)
-        self.setAttribute(Qt.WA_Hover, True)
-        self._drag_window_origin: Optional[QPoint] = None
-        self._drag_mouse_origin: Optional[QPoint] = None
-        self._hovered = False
-
-    def set_orientation(self, orientation: str) -> None:
-        self._orientation = orientation
-        self.setMinimumSize(0, 0)
-        self.setMaximumSize(16777215, 16777215)
-        if orientation == "vertical":
-            self.setFixedHeight(HANDLE_HEIGHT)
-        else:
-            self.setFixedWidth(HANDLE_HEIGHT)
-
-    def enterEvent(self, event) -> None:
-        self._hovered = True
-        self.update()
-
-    def leaveEvent(self, event) -> None:
-        self._hovered = False
-        self.update()
+        self.setToolTip("끌어서 옮기기 · 우클릭하면 메뉴")
+        self.setAccessibleName(APP_NAME)
 
     def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        color = QColor(
-            COLORS["text_secondary"] if self._hovered else COLORS["text_tertiary"]
-        )
-        p.setPen(Qt.NoPen)
-        p.setBrush(color)
-
-        total_w = HANDLE_DOT_COLS * HANDLE_DOT_DIAM + (HANDLE_DOT_COLS - 1) * HANDLE_DOT_GAP
-        total_h = HANDLE_DOT_ROWS * HANDLE_DOT_DIAM + (HANDLE_DOT_ROWS - 1) * HANDLE_DOT_GAP
-        start_x = (self.width() - total_w) / 2
-        start_y = (self.height() - total_h) / 2
-        for r in range(HANDLE_DOT_ROWS):
-            for c in range(HANDLE_DOT_COLS):
-                x = start_x + c * (HANDLE_DOT_DIAM + HANDLE_DOT_GAP)
-                y = start_y + r * (HANDLE_DOT_DIAM + HANDLE_DOT_GAP)
-                p.drawEllipse(int(x), int(y), HANDLE_DOT_DIAM, HANDLE_DOT_DIAM)
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.LeftButton:
-            top = self.window()
-            self._drag_window_origin = top.pos()
-            self._drag_mouse_origin = event.globalPosition().toPoint()
-        elif event.button() == Qt.RightButton:
-            self.context_menu_requested.emit(event.globalPosition().toPoint())
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if (
-            self._drag_window_origin is None
-            or self._drag_mouse_origin is None
-            or not (event.buttons() & Qt.LeftButton)
-        ):
-            return
-        delta = event.globalPosition().toPoint() - self._drag_mouse_origin
-        self.window().move(self._drag_window_origin + delta)
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.LeftButton:
-            had_drag = self._drag_window_origin is not None
-            self._drag_window_origin = None
-            self._drag_mouse_origin = None
-            if had_drag:
-                self.drag_ended.emit()
+        pix = app_icon().pixmap(self.size(), self.devicePixelRatioF())
+        QPainter(self).drawPixmap(self.rect(), pix)
 
 
 @dataclass
@@ -144,7 +90,6 @@ class DockItem:
     icon: str
     name: str = ""
     description: str = ""
-    color: str = "#6366F1"
     checkable: bool = False
 
 
@@ -152,58 +97,67 @@ class IconButton(QPushButton):
     hovered_in = Signal(object)
     hovered_out = Signal(object)
 
-    def __init__(self, item: DockItem, parent: QWidget | None = None) -> None:
+    def __init__(self, item: DockItem, size: DockSize, width: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._item = item
+        self._size = size
         self._is_hover = False
-        self.setObjectName("dockIconButton")
-        self.setFixedSize(ICON_BTN_SIZE, ICON_BTN_SIZE)
-        self.setIconSize(QSize(ICON_SVG_SIZE, ICON_SVG_SIZE))
+        self.setFixedSize(width, size.button)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("")
+        self.setAccessibleName(item.name)
+        self.setAccessibleDescription(item.description)
         self.setCheckable(item.checkable)
-        self._refresh_icon()
-
-        self._icon_anim = QPropertyAnimation(self, b"iconSize", self)
-        self._icon_anim.setDuration(HOVER_ANIM_MS)
-        self._icon_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._radius = min(RADIUS["button"], size.button // 3)
+        self.setProperty("ring", self._radius)
+        self._icon = make_icon(item.icon, size=size.icon)
 
     @property
     def item(self) -> DockItem:
         return self._item
 
-    def setChecked(self, checked: bool) -> None:
-        super().setChecked(checked)
-        self._refresh_icon()
-
-    def _refresh_icon(self) -> None:
-        if self.isChecked():
-            color = self._item.color or COLORS["text_active"]
-        elif self._is_hover and self._item.color:
-            color = self._item.color
-        else:
-            color = COLORS["text_primary"]
-        self.setIcon(make_icon(self._item.icon, size=HOVER_ICON_SIZE, color=color))
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        if self.isChecked() or self.isDown():
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(COLORS["mint"]))
+            p.drawRoundedRect(self.rect(), self._radius, self._radius)
+        elif self._is_hover:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(COLORS["soft"]))
+            p.drawRoundedRect(self.rect(), self._radius, self._radius)
+        s = self._size
+        text_font = ui.font(s.text, 710) if s.labels else None
+        text_h = QFontMetrics(text_font).height() if s.labels else 0
+        between = (6 if s.text >= 14 else 3) if s.labels else 0
+        top = (self.height() - s.icon - between - text_h) // 2
+        self._icon.paint(p, QRect((self.width() - s.icon) // 2, top, s.icon, s.icon))
+        if s.labels:
+            p.setFont(text_font)
+            p.setPen(QColor(COLORS["ink"]))
+            p.drawText(QRect(0, top + s.icon + between, self.width(), text_h), Qt.AlignCenter, self._item.name)
 
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
         self._is_hover = True
-        self._refresh_icon()
-        self._animate_icon(QSize(HOVER_ICON_SIZE, HOVER_ICON_SIZE))
+        self.update()
         self.hovered_in.emit(self)
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
         self._is_hover = False
-        self._refresh_icon()
-        self._animate_icon(QSize(ICON_SVG_SIZE, ICON_SVG_SIZE))
+        self.update()
         self.hovered_out.emit(self)
 
-    def _animate_icon(self, target: QSize) -> None:
-        self._icon_anim.stop()
-        self._icon_anim.setStartValue(self.iconSize())
-        self._icon_anim.setEndValue(target)
-        self._icon_anim.start()
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        if event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason):
+            self.hovered_in.emit(self)
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        if not self._is_hover:
+            self.hovered_out.emit(self)
 
 
 class Dock(QWidget):
@@ -219,20 +173,22 @@ class Dock(QWidget):
     state_changed = Signal()
 
     ITEMS: List[DockItem] = [
-        DockItem("full", "full", "전체 캡처", "화면 전체를 한 번에 클립보드로", color="#6366F1"),
-        DockItem("region", "region", "부분 캡처", "드래그한 영역만 캡처", color="#8B5CF6"),
-        DockItem("window", "window", "창 캡처", "선택한 창만 깔끔하게", color="#06B6D4"),
-        DockItem("scroll", "scroll", "스크롤 캡처", "긴 페이지를 이어붙여서", color="#F97316"),
-        DockItem("__sep__", "", "", "", color=""),
-        DockItem("record", "record", "화면 녹화", "드래그한 영역을 MP4로 녹화", color="#EF4444", checkable=True),
-        DockItem("gif", "gif", "GIF 녹화", "짧은 동작을 부드러운 GIF로", color="#F43F5E", checkable=True),
-        DockItem("__sep__", "", "", "", color=""),
-        DockItem("color", "color", "색 추출", "화면 어디서든 픽셀 컬러", color="#EC4899", checkable=True),
-        DockItem("distance", "distance", "거리 측정", "두 지점 사이 픽셀 거리", color="#10B981"),
-        DockItem("ocr", "ocr", "OCR", "이미지 속 글자를 텍스트로", color="#F59E0B"),
-        DockItem("__sep__", "", "", "", color=""),
-        DockItem("layout", "layout", "레이아웃 전환", "한 번 클릭으로 가로 ↔ 세로", color="#64748B"),
+        DockItem("full", "full", "전체 캡처", "화면 전체를 한 번에 클립보드로"),
+        DockItem("region", "region", "부분 캡처", "드래그한 영역만 캡처"),
+        DockItem("window", "window", "창 캡처", "선택한 창만 깔끔하게"),
+        DockItem("scroll", "scroll", "스크롤 캡처", "긴 페이지를 이어붙여서"),
+        DockItem("__sep__", ""),
+        DockItem("record", "record", "화면 녹화", "드래그한 영역을 MP4로 녹화", checkable=True),
+        DockItem("gif", "gif", "GIF 녹화", "짧은 동작을 부드러운 GIF로", checkable=True),
+        DockItem("__sep__", ""),
+        DockItem("color", "color", "색 추출", "화면 어디서든 픽셀 컬러", checkable=True),
+        DockItem("distance", "distance", "거리 측정", "두 지점 사이 픽셀 거리"),
+        DockItem("ocr", "ocr", "OCR", "이미지 속 글자를 텍스트로"),
+        DockItem("__sep__", ""),
+        DockItem("layout", "to_vertical", "세로 전환", "도크를 화면 옆으로 세웁니다"),
+        DockItem("settings", "gear", "설정", "저장 폴더 · 단축키 · 업데이트"),
     ]
+    _LAYOUT_WHEN_VERTICAL = DockItem("layout", "to_horizontal", "가로 전환", "도크를 화면 위로 눕힙니다")
 
     MODE_PINNED = "pinned"
     MODE_TUCKED = "tucked"
@@ -254,6 +210,7 @@ class Dock(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
 
         self._buttons: dict[str, IconButton] = {}
+        self._drag_from: Optional[tuple] = None
         self._mode = self.MODE_PINNED
         self._edge = "right"
         self._placed = False  # 위치가 정해지기 전에는 변의 가운데에 둔다
@@ -288,11 +245,52 @@ class Dock(QWidget):
         self._label_hide_timer.timeout.connect(self._maybe_hide_label)
 
         self._build_ui()
+        exclude_from_capture(self)
 
     def orientation(self) -> str:
         return "horizontal" if self._edge in ("top", "bottom") else "vertical"
 
-    def _build_ui(self) -> None:
+    def _item_for(self, item: DockItem) -> DockItem:
+        if item.key == "layout" and self.orientation() == "vertical":
+            return self._LAYOUT_WHEN_VERTICAL
+        return item
+
+    def _button_width(self, item: DockItem, size: DockSize) -> int:
+        if size.labels and self.orientation() == "horizontal":
+            return QFontMetrics(ui.font(size.text, 710)).horizontalAdvance(item.name) + 26
+        return size.width
+
+    def _length(self, size: DockSize) -> int:
+        """이 치수로 만들었을 때 도크의 긴 쪽 길이."""
+        horizontal = self.orientation() == "horizontal"
+        total = size.logo + _TUCK + size.padding * 2 + size.gap * len(self.ITEMS)
+        for item in self.ITEMS:
+            if item.key == "__sep__":
+                total += size.separator
+            else:
+                total += self._button_width(self._item_for(item), size) if horizontal else size.button
+        return total + size.gap + (2 * 8 if horizontal and size.labels else 0)
+
+    def _best_size(self, screen=None) -> DockSize:
+        sizes = _HORIZONTAL if self.orientation() == "horizontal" else _VERTICAL
+        screen = screen or self._current_screen()
+        if screen is None:
+            return sizes[0]
+        avail = screen.availableGeometry()
+        room = (avail.width() if self.orientation() == "horizontal" else avail.height()) - 16
+        return next((s for s in sizes if self._length(s) <= room), sizes[-1])
+
+    def _refit(self, screen=None) -> bool:
+        """놓일 화면이 달라져 다른 치수가 맞으면 다시 만든다."""
+        if self._best_size(screen) == self._size:
+            return False
+        checked = [k for k, b in self._buttons.items() if b.isChecked()]
+        self._build_ui(screen)
+        for key in checked:
+            self._buttons[key].setChecked(True)
+        return True
+
+    def _build_ui(self, screen=None) -> None:
         if self.layout() is not None:
             old_layout = self.layout()
             while old_layout.count() > 0:
@@ -303,9 +301,6 @@ class Dock(QWidget):
                     w.deleteLater()
 
         self._root = QWidget(self)
-        self._root.setObjectName("dockRoot")
-        self._root.setStyleSheet(self._stylesheet())
-
         if self.layout() is None:
             outer = QVBoxLayout(self)
             outer.setContentsMargins(0, 0, 0, 0)
@@ -313,121 +308,84 @@ class Dock(QWidget):
             outer = self.layout()
         outer.addWidget(self._root)
 
+        size = self._size = self._best_size(screen)
         is_vertical = self.orientation() == "vertical"
         direction = QBoxLayout.TopToBottom if is_vertical else QBoxLayout.LeftToRight
         column = QBoxLayout(direction, self._root)
-        column.setContentsMargins(
-            DOCK_PADDING, DOCK_PADDING, DOCK_PADDING, DOCK_PADDING
-        )
-        column.setSpacing(ICON_GAP)
-        column.setAlignment(
-            (Qt.AlignTop | Qt.AlignHCenter) if is_vertical else (Qt.AlignLeft | Qt.AlignVCenter)
-        )
+        column.setContentsMargins(size.padding, size.padding, size.padding, size.padding)
+        column.setSpacing(size.gap)
+        cross_align = Qt.AlignHCenter if is_vertical else Qt.AlignVCenter
 
-        self._handle = DockHandle(orientation=self.orientation())
-        self._handle.context_menu_requested.connect(self._show_handle_menu)
-        self._handle.drag_ended.connect(self._snap_to_nearest_edge)
-        column.addWidget(self._handle)
+        self._handle = DockHandle(size.logo)
+        if size.labels and not is_vertical:
+            column.addSpacing(5)
+        column.addWidget(self._handle, alignment=cross_align)
+        if size.labels and not is_vertical:
+            column.addSpacing(11 - size.gap)
 
         self._buttons = {}
         for item in self.ITEMS:
             if item.key == "__sep__":
-                column.addWidget(self._make_separator(is_vertical))
+                column.addWidget(self._make_separator(is_vertical, size), alignment=cross_align)
                 continue
-            btn = IconButton(item)
+            item = self._item_for(item)
+            btn = IconButton(item, size, self._button_width(item, size))
             btn.clicked.connect(lambda _=False, k=item.key: self.item_clicked.emit(k))
             btn.hovered_in.connect(self._on_button_hover_in)
             btn.hovered_out.connect(self._on_button_hover_out)
-            cross_align = Qt.AlignHCenter if is_vertical else Qt.AlignVCenter
             column.addWidget(btn, alignment=cross_align)
             self._buttons[item.key] = btn
 
-        self._tuck_btn = QPushButton()
-        self._tuck_btn.setObjectName("dockTuckButton")
-        if is_vertical:
-            self._tuck_btn.setFixedSize(24, 20)
-        else:
-            self._tuck_btn.setFixedSize(20, 24)
-        self._tuck_btn.setIconSize(QSize(14, 14))
-        self._tuck_btn.setCursor(Qt.PointingHandCursor)
+        self._tuck_btn = ui.icon_button("chevron_right", "가장자리에 숨기기", size=_TUCK, glyph=18)
         self._tuck_btn.clicked.connect(self.toggle_tuck)
-        column.addWidget(
-            self._tuck_btn,
-            alignment=Qt.AlignHCenter if is_vertical else Qt.AlignVCenter,
-        )
+        column.addWidget(self._tuck_btn, alignment=cross_align)
         self._update_tuck_button()
 
         column.addStretch(1)
         # 도크가 보이는 중에 방향을 바꾸면 새 내용이 아직 숨은 상태라 크기가 0으로 계산된다.
         self._root.show()
-        self._apply_orientation_constraints()
-        self.adjustSize()
+        across = (size.width if is_vertical else size.button) + size.padding * 2
+        along = self._length(size)
+        self.setFixedSize(*((across, along) if is_vertical else (along, across)))
 
-    def _apply_orientation_constraints(self) -> None:
-        self.setMinimumSize(0, 0)
-        self.setMaximumSize(16777215, 16777215)
-        if self.orientation() == "vertical":
-            self.setFixedWidth(DOCK_WIDTH)
-        else:
-            self.setFixedHeight(DOCK_WIDTH)
-
-    def _make_separator(self, vertical: bool) -> QWidget:
+    def _make_separator(self, vertical: bool, size: DockSize) -> QWidget:
         sep = QWidget()
-        if vertical:
-            sep.setFixedHeight(SEPARATOR_HEIGHT)
-            sep_layout = QHBoxLayout(sep)
-            sep_layout.setContentsMargins(6, 4, 6, 4)
-            line = QWidget()
-            line.setFixedHeight(1)
-        else:
-            sep.setFixedWidth(SEPARATOR_HEIGHT)
-            sep_layout = QVBoxLayout(sep)
-            sep_layout.setContentsMargins(4, 6, 4, 6)
-            line = QWidget()
-            line.setFixedWidth(1)
-        line.setStyleSheet(f"background: {COLORS['border_solid']};")
-        sep_layout.addWidget(line)
+        long_side = 37 if size.labels else 22
+        sep.setFixedSize(*((long_side, size.separator) if vertical else (size.separator, long_side)))
+        box = QHBoxLayout(sep)
+        box.setContentsMargins(0, 0, 0, 0)
+        line = QWidget()
+        line.setFixedSize(*((long_side, 1) if vertical else (1, long_side)))
+        line.setStyleSheet(f"background: {COLORS['separator']};")
+        box.addWidget(line, alignment=Qt.AlignCenter)
         return sep
 
-    def _stylesheet(self) -> str:
-        return f"""
-        QWidget#dockRoot {{
-            background: {COLORS['bg_primary']};
-            border-radius: {RADIUS['dock']}px;
-            border: 1px solid {COLORS['border_solid']};
-            font-family: {FONT_FAMILY};
-        }}
-        QPushButton#dockIconButton {{
-            background: transparent;
-            border: none;
-            border-radius: {RADIUS['icon_hover']}px;
-        }}
-        QPushButton#dockIconButton:hover {{
-            background: {COLORS['bg_secondary']};
-        }}
-        QPushButton#dockIconButton:pressed {{
-            background: {COLORS['bg_active']};
-        }}
-        QPushButton#dockIconButton:checked {{
-            background: {COLORS['bg_active']};
-        }}
-        QPushButton#dockTuckButton {{
-            background: transparent;
-            border: none;
-            border-radius: 4px;
-        }}
-        QPushButton#dockTuckButton:hover {{
-            background: {COLORS['bg_secondary']};
-        }}
-        QToolTip {{
-            background: {COLORS['bg_primary']};
-            color: {COLORS['text_primary']};
-            border: 1px solid {COLORS['border_solid']};
-            padding: 4px 6px;
-            font-family: {FONT_FAMILY};
-            font-size: 11px;
-        }}
-        """
+    def paintEvent(self, _event) -> None:
+        # 모서리 바깥은 완전히 투명해서 아래 창을 그대로 누를 수 있다.
+        ui.paint_panel(self, "paper", min(RADIUS["dock"], min(self.width(), self.height()) / 2 - 1))
+
+    # 아이콘이나 빈 곳을 끌어 옮긴다. 단추는 왼쪽 클릭을 스스로 처리하고 우클릭만 넘긴다.
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag_from = (self.pos(), event.globalPosition().toPoint())
+        elif event.button() == Qt.RightButton:
+            self._show_handle_menu(event.globalPosition().toPoint())
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._drag_from is not None and event.buttons() & Qt.LeftButton:
+            window, mouse = self._drag_from
+            self.move(window + event.globalPosition().toPoint() - mouse)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.LeftButton and self._drag_from is not None:
+            self._drag_from = None
+            self._snap_to_nearest_edge()
+
+    def contextMenuEvent(self, event) -> None:
+        # 마우스 우클릭은 위에서 이미 열었다. 여기서는 키보드의 메뉴 키만 받는다.
+        if event.reason() == event.Reason.Keyboard:
+            at = self.focusWidget() or self._handle
+            self._show_handle_menu(at.mapToGlobal(at.rect().center()))
 
     def set_active(self, key: str, active: bool) -> None:
         btn = self._buttons.get(key)
@@ -481,7 +439,9 @@ class Dock(QWidget):
         turned = (edge in ("top", "bottom")) != (self.orientation() == "horizontal")
         self._edge = edge
         if turned:
-            self._build_ui()
+            self._build_ui(screen)
+        else:
+            self._refit(screen)
         if screen is not None:
             avail = screen.availableGeometry()
             offset = state.get("offset", 0.5)
@@ -515,6 +475,7 @@ class Dock(QWidget):
         if self._mode == self.MODE_TUCKED:
             self._show_strip_at_current_screen()
             return
+        self._refit()  # 숨어 있는 동안 해상도나 배율이 바뀌었을 수 있다
         target = self._pinned_pos()
         self._placed = True
         self.move(target)
@@ -594,19 +555,23 @@ class Dock(QWidget):
         avail = screen.availableGeometry()
         pinned = self._pinned_pos()
 
+        length = self._strip_cross_length()
+        x = pinned.x() + (self.width() - length) // 2
+        y = pinned.y() + (self.height() - length) // 2
         if self._edge == "left":
-            return QPoint(avail.x(), pinned.y())
+            return QPoint(avail.x(), y)
         if self._edge == "right":
-            return QPoint(avail.x() + avail.width() - self.TUCK_VISIBLE, pinned.y())
+            return QPoint(avail.x() + avail.width() - self.TUCK_VISIBLE, y)
         if self._edge == "top":
-            return QPoint(pinned.x(), avail.y())
-        return QPoint(pinned.x(), avail.y() + avail.height() - self.TUCK_VISIBLE)
+            return QPoint(x, avail.y())
+        return QPoint(x, avail.y() + avail.height() - self.TUCK_VISIBLE)
 
     def _strip_origin(self) -> QPoint:
         return self._tucked_pos()
 
     def _strip_cross_length(self) -> int:
-        return self.height() if self.orientation() == "vertical" else self.width()
+        # 도크 길이만큼 길면 창 가장자리의 스크롤 막대를 가리므로 가운데 일부만 남긴다.
+        return min(MAX_LENGTH, self.height() if self.orientation() == "vertical" else self.width())
 
     def _detect_edge_from_position(self) -> str:
         screen = self._current_screen()
@@ -634,6 +599,8 @@ class Dock(QWidget):
         if new_orientation != old_orientation:
             self._build_ui()
             self.move(self._pinned_pos(center=True))
+        elif self._refit():
+            self.move(self._pinned_pos())
         else:
             target = self._pinned_pos()
             self._snap_anim.stop()
@@ -656,7 +623,6 @@ class Dock(QWidget):
         self._edge = new_edge
         if self.orientation() != old_orientation:
             self._build_ui()
-            self.adjustSize()
             self.move(self._pinned_pos(center=True))
         else:
             self.move(self._pinned_pos())
@@ -781,8 +747,9 @@ class Dock(QWidget):
             }
             tip = "도크 고정하기"
         icon_name = icon_map.get(self._edge, "chevron_right")
-        self._tuck_btn.setIcon(make_icon(icon_name, size=14, color=COLORS["text_tertiary"]))
+        self._tuck_btn.setIcon(make_icon(icon_name, size=18, color=COLORS["mute"]))
         self._tuck_btn.setToolTip(tip)
+        self._tuck_btn.setAccessibleName(tip)
 
     def hideEvent(self, event) -> None:
         self._cursor_timer.stop()
@@ -802,7 +769,6 @@ class Dock(QWidget):
                 btn.item.description,
                 anchor,
                 side=side,
-                color=btn.item.color or "#6366F1",
             )
 
     def _on_button_hover_in(self, btn: IconButton) -> None:
@@ -816,7 +782,6 @@ class Dock(QWidget):
             btn.item.description,
             anchor,
             side=side,
-            color=btn.item.color or "#6366F1",
         )
 
     def _hover_anchor_for(self, btn: IconButton):
@@ -838,8 +803,7 @@ class Dock(QWidget):
             self._hover_label.hide_animated()
 
     def _show_handle_menu(self, global_pos: QPoint) -> None:
-        menu = QMenu(self)
-        menu.setStyleSheet(self._menu_stylesheet())
+        menu = ui.Menu(self)
 
         if self._mode == self.MODE_PINNED:
             act_tuck = menu.addAction("가장자리에 숨기기")
@@ -854,10 +818,13 @@ class Dock(QWidget):
         menu.addSeparator()
 
         act_open_dir = menu.addAction("캡처 저장 폴더 열기")
-        act_open_dir.triggered.connect(self._open_captures_dir)
+        act_open_dir.triggered.connect(self.open_captures_dir)
 
         act_change_dir = menu.addAction("캡처 저장 경로 변경…")
-        act_change_dir.triggered.connect(self._change_captures_dir)
+        act_change_dir.triggered.connect(lambda: self.change_captures_dir())
+
+        act_settings = menu.addAction("설정…")
+        act_settings.triggered.connect(lambda: self.item_clicked.emit("settings"))
 
         act_hotkeys = menu.addAction("단축키 설정…")
         act_hotkeys.triggered.connect(self.hotkey_settings_requested.emit)
@@ -868,10 +835,10 @@ class Dock(QWidget):
         except Exception:
             routes = None
         if routes is True:
-            act_prtsc = menu.addAction("PrtSc 키로 부분캡처 (Windows 설정 변경)")
+            act_prtsc = menu.addAction("PrtSc로 부분 캡처 (Windows 설정 변경)")
             act_prtsc.triggered.connect(self.prtsc_takeover_requested.emit)
         elif routes is False:
-            act_prtsc = menu.addAction("PrtSc 키 → Windows 기본으로 되돌리기")
+            act_prtsc = menu.addAction("PrtSc를 Windows 기본으로 되돌리기")
             act_prtsc.triggered.connect(self.prtsc_release_requested.emit)
 
         menu.addSeparator()
@@ -882,12 +849,12 @@ class Dock(QWidget):
         act_about = menu.addAction("정보 / 진단…")
         act_about.triggered.connect(self.about_requested.emit)
 
-        act_quit = menu.addAction("싹싹김치 캡처 종료")
+        act_quit = menu.addAction(f"{APP_NAME} 종료")
         act_quit.triggered.connect(self.quit_requested.emit)
 
         menu.exec(global_pos)
 
-    def _open_captures_dir(self) -> None:
+    def open_captures_dir(self) -> None:
         try:
             path = get_captures_dir()
         except OSError:
@@ -899,15 +866,15 @@ class Dock(QWidget):
             try:
                 subprocess.Popen(["explorer", str(path)])
             except Exception:
-                Toast.show_text("폴더를 열 수 없어", duration_ms=1500)
+                Toast.show_text("폴더를 열 수 없습니다", duration_ms=1500)
 
-    def _change_captures_dir(self) -> None:
+    def change_captures_dir(self, parent: QWidget | None = None) -> None:
         try:
             current = str(get_captures_dir())
         except OSError:
             current = ""
         chosen = QFileDialog.getExistingDirectory(
-            self,
+            parent or self,
             "캡처 저장 폴더 선택",
             current,
             QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks,
@@ -920,33 +887,6 @@ class Dock(QWidget):
             Toast.show_text("저장 경로를 저장하지 못했습니다", duration_ms=2400)
             return
         if ok:
-            Toast.show_text(f"저장 경로 변경됨\n{chosen}", duration_ms=2000)
+            Toast.show_text(f"저장 폴더를 바꿨습니다\n{chosen}", duration_ms=2000, done=True)
         else:
-            Toast.show_text("허용되지 않는 경로", duration_ms=1500)
-
-    def _menu_stylesheet(self) -> str:
-        return f"""
-        QMenu {{
-            background: {COLORS['bg_primary']};
-            color: {COLORS['text_primary']};
-            border: 1px solid {COLORS['border_solid']};
-            border-radius: 8px;
-            padding: 4px;
-            font-family: {FONT_FAMILY};
-            font-size: 12px;
-        }}
-        QMenu::item {{
-            padding: 6px 18px 6px 12px;
-            border-radius: 4px;
-            margin: 1px 2px;
-        }}
-        QMenu::item:selected {{
-            background: {COLORS['bg_secondary']};
-            color: {COLORS['text_primary']};
-        }}
-        QMenu::separator {{
-            height: 1px;
-            background: {COLORS['border_solid']};
-            margin: 4px 6px;
-        }}
-        """
+            Toast.show_text("이 폴더에는 저장할 수 없습니다", duration_ms=1500)

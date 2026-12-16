@@ -31,6 +31,7 @@ class FakeClient:
 @pytest.fixture
 def app(monkeypatch):
     item = SsakKimchiApp.__new__(SsakKimchiApp)  # 단축키·레지스트리·트레이를 건드리지 않는다.
+    item._dock = SimpleNamespace(open_captures_dir=lambda: None)
     item._update_client = FakeClient()
     item._update_installing = False
     item._update_info = {}
@@ -285,8 +286,8 @@ def test_settings_dialog_saves_toggle_and_resets_alerts(app, network, prefs_path
         assert dialog.status.text() == "연결 안 됨"
         seen.append(dialog)
 
-    monkeypatch.setattr(app_module.UpdateSettingsDialog, "exec", use_dialog)
-    app.open_update_settings()
-    assert len(seen) == 1 and app._update_dialog is None
+    monkeypatch.setattr(app_module.SettingsDialog, "exec", use_dialog)
+    app.open_settings()
+    assert len(seen) == 1 and app._settings_dialog is None
     prefs = update_check.load_alert_prefs(prefs_path)
     assert (prefs.auto_check_enabled, prefs.skipped_version, prefs.snooze_until) == (False, None, None)

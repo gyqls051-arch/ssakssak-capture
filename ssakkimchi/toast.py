@@ -4,32 +4,26 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QGuiApplication
-from PySide6.QtWidgets import (
-    QGraphicsDropShadowEffect,
-    QHBoxLayout,
-    QLabel,
-    QWidget,
-)
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QGuiApplication
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
+from . import ui
 from .capture_exclude import exclude_from_capture
-from .tokens import (
-    ANIM_TOAST_MS,
-    COLORS,
-    FONT_FAMILY,
-    RADIUS,
-    TOAST_DURATION_MS,
-)
+from .icons import render_pixmap
+from .tokens import ANIM_TOAST_MS, COLORS, RADIUS, TOAST_DURATION_MS
+
+MAX_TEXT_WIDTH = 520
 
 
 class Toast(QWidget):
     _instance: "Toast | None" = None
 
     @classmethod
-    def show_text(cls, text: str, duration_ms: int = TOAST_DURATION_MS) -> None:
+    def show_text(cls, text: str, duration_ms: int = TOAST_DURATION_MS, done: bool = False) -> None:
+        """done이면 앞에 확인 표시를 붙인다."""
         if cls._instance is None:
             cls._instance = Toast()
-        cls._instance.display(text, duration_ms)
+        cls._instance.display(text, duration_ms, done)
 
     def __init__(self) -> None:
         super().__init__()
@@ -38,34 +32,23 @@ class Toast(QWidget):
             | Qt.WindowStaysOnTopHint
             | Qt.Tool
             | Qt.WindowTransparentForInput
+            | Qt.NoDropShadowWindowHint
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
 
-        self._label = QLabel(self)
-        self._label.setStyleSheet(
-            f"""
-            QLabel {{
-                background: {COLORS['bg_primary']};
-                color: {COLORS['text_primary']};
-                border: 1px solid {COLORS['border_solid']};
-                border-radius: {RADIUS['toast']}px;
-                padding: 8px 14px;
-                font-family: {FONT_FAMILY};
-                font-size: 12px;
-            }}
-            """
-        )
-        self._label.setAlignment(Qt.AlignCenter)
-
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(18)
-        shadow.setColor(QColor(0, 0, 0, 30))
-        shadow.setOffset(0, 4)
-        self._label.setGraphicsEffect(shadow)
+        self._mark = QLabel()
+        self._mark.setFixedSize(20, 20)
+        ratio = self.devicePixelRatioF()
+        check = render_pixmap("check", round(20 * ratio), COLORS["on_ink"])
+        check.setDevicePixelRatio(ratio)
+        self._mark.setPixmap(check)
+        self._label = ui.label("", 15, 560, "on_ink")
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(12)
+        layout.addWidget(self._mark, alignment=Qt.AlignTop)
         layout.addWidget(self._label)
         # 스크롤 캡처·녹화 중에 띄우는 안내가 결과물에 찍히지 않게 한다.
         exclude_from_capture(self)
@@ -78,10 +61,23 @@ class Toast(QWidget):
         self._fade.setDuration(ANIM_TOAST_MS)
         self._fade.setEasingCurve(QEasingCurve.OutCubic)
 
-    def display(self, text: str, duration_ms: int) -> None:
-        self._label.setText(text)
-        self._label.adjustSize()
-        self.adjustSize()
+    def paintEvent(self, _event) -> None:
+        ui.paint_panel(self, "ink", RADIUS["toast"], "line_on_ink")
+
+    def display(self, text: str, duration_ms: int, done: bool = False) -> None:
+        self._mark.setVisible(done)
+        # 띄어쓰기가 없는 긴 경로도 폴더 사이에서 줄을 바꾼다.
+        self._label.setText(text.replace("\\", "\\​"))
+        self._label.setWordWrap(False)
+        self._label.setMinimumWidth(0)
+        self._label.setMaximumWidth(MAX_TEXT_WIDTH)
+        if self._label.sizeHint().width() > MAX_TEXT_WIDTH:
+            self._label.setWordWrap(True)
+            self._label.setMinimumWidth(MAX_TEXT_WIDTH)
+        self.layout().activate()
+        self.resize(self.layout().totalSizeHint())
+        if self._label.wordWrap():
+            self.resize(self.width(), self.layout().totalHeightForWidth(self.width()))
         self._place()
         self.setWindowOpacity(0.0)
         self.show()
@@ -90,6 +86,8 @@ class Toast(QWidget):
         self._fade.setEndValue(1.0)
         self._fade.start()
         self._hide_timer.start(duration_ms)
+        # 초점은 옮기지 않고 화면 낭독기에만 알린다.
+        QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(self, text))
 
     def _fade_out(self) -> None:
         self._fade.stop()
@@ -99,7 +97,8 @@ class Toast(QWidget):
         self._fade.start()
 
     def _on_hidden(self) -> None:
-        self.hide()
+        if self._fade.endValue() == 0.0:
+            self.hide()
 
     def _place(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -108,4 +107,4 @@ class Toast(QWidget):
         avail = screen.availableGeometry()
         x = avail.x() + (avail.width() - self.width()) // 2
         y = avail.y() + avail.height() - self.height() - 64
-        self.move(x, y)
+        self.move(x, max(avail.y() + 8, y))

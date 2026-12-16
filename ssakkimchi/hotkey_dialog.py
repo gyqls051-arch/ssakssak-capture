@@ -1,23 +1,22 @@
 from typing import Dict, List, Tuple
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QKeySequenceEdit,
-    QLabel,
+    QLineEdit,
     QMessageBox,
-    QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from . import ui
 from .actions import action_labels, default_hotkeys
 from .hotkeys import HotkeyTester, is_registrable, pynput_to_qt, qt_to_pynput
-from .tokens import COLORS, FONT_FAMILY
+from .tokens import COLORS, RADIUS
 
 
 ACTION_LABELS: List[Tuple[str, str]] = action_labels()
@@ -27,73 +26,41 @@ class _Row(QWidget):
     def __init__(self, label: str, qt_seq: str, parent=None) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setSpacing(8)
 
-        name = QLabel(label)
-        name.setFixedWidth(96)
-        name.setStyleSheet(
-            f"color: {COLORS['text_primary']}; font-size: 13px; font-weight: 600;"
-        )
+        name = ui.label(label, 15, 710)
+        name.setFixedWidth(92)
         layout.addWidget(name)
 
         self.edit = QKeySequenceEdit()
         self.edit.setKeySequence(QKeySequence(qt_seq))
         self.edit.setMaximumSequenceLength(1)
+        self.edit.setFixedHeight(44)
+        self.edit.setMinimumWidth(120)
+        self.edit.setAccessibleName(f"{label} 단축키")
+        self.edit.setProperty("ring", RADIUS["input"])
+        field = self.edit.findChild(QLineEdit)
+        field.setFont(ui.font(16))
+        field.setPlaceholderText("키를 누르세요")
+        field.setFixedHeight(44)
         self.edit.setStyleSheet(
-            f"""
-            QKeySequenceEdit {{
-                background: {COLORS['bg_primary']};
-                border: 1px solid {COLORS['border_solid']};
-                border-radius: 6px;
-                padding: 6px 10px;
-                font-family: {FONT_FAMILY};
-                font-size: 13px;
-                color: {COLORS['text_primary']};
-                min-height: 22px;
-            }}
-            QKeySequenceEdit:focus {{
-                border: 1px solid #06B6D4;
-            }}
-            """
-        )
+            f"QLineEdit {{ background: {COLORS['field']}; color: {COLORS['ink']};"
+            f" border: 1px solid {COLORS['input_line']}; border-radius: {RADIUS['input']}px; padding: 0 14px; }}")
         layout.addWidget(self.edit, 1)
 
-        small_btn_css = f"""
-            QPushButton {{
-                background: transparent;
-                border: 1px solid {COLORS['border_solid']};
-                border-radius: 6px;
-                color: {COLORS['text_secondary']};
-                font-size: 12px;
-                padding: 4px 0;
-            }}
-            QPushButton:hover {{
-                background: {COLORS['bg_secondary']};
-                color: {COLORS['text_primary']};
-            }}
-            QPushButton:disabled {{
-                color: {COLORS['text_tertiary']};
-            }}
-        """
-
-        self.test_btn = QPushButton("테스트")
-        self.test_btn.setCursor(Qt.PointingHandCursor)
-        self.test_btn.setFixedWidth(58)
-        self.test_btn.setStyleSheet(small_btn_css)
-        self.test_btn.setToolTip("5초 안에 이 키를 눌러 동작 확인")
-        layout.addWidget(self.test_btn)
-
-        self.status = QLabel("")
-        self.status.setFixedWidth(20)
+        self.status = ui.label("", 16, 760)
+        self.status.setFixedWidth(18)
         self.status.setAlignment(Qt.AlignCenter)
-        self.status.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 14px;")
         layout.addWidget(self.status)
 
-        clear = QPushButton("지우기")
-        clear.setCursor(Qt.PointingHandCursor)
-        clear.setFixedWidth(58)
-        clear.setStyleSheet(small_btn_css)
+        self.test_btn = ui.button("테스트", "soft")
+        self.test_btn.setToolTip("5초 안에 이 키를 눌러 동작 확인")
+        self.test_btn.setAccessibleName(f"{label} 테스트")
+        layout.addWidget(self.test_btn)
+
+        clear = ui.button("지우기", "line")
+        clear.setAccessibleName(f"{label} 단축키 지우기")
         clear.clicked.connect(self.edit.clear)
         layout.addWidget(clear)
 
@@ -103,22 +70,23 @@ class _Row(QWidget):
     def qt_value(self) -> str:
         return self.edit.keySequence().toString(QKeySequence.PortableText)
 
+    def _show_status(self, mark: str, color: str, tip: str) -> None:
+        self.status.setText(mark)
+        self.status.setStyleSheet(f"color: {COLORS[color]}; background: transparent;")
+        self.status.setToolTip(tip)
+        self.status.setAccessibleName(tip)
+
     def mark_invalid(self, invalid: bool) -> None:
-        self.status.setText("✗" if invalid else "")
-        self.status.setStyleSheet("color: #EF4444; font-size: 14px; font-weight: 700;")
-        self.status.setToolTip("전역 단축키로 쓸 수 없는 키" if invalid else "")
+        self._show_status("✗" if invalid else "", "error", "전역 단축키로 쓸 수 없는 키" if invalid else "")
 
     def _run_test(self) -> None:
         combo = qt_to_pynput(self.qt_value())
         if not combo:
-            self.status.setText("·")
-            self.status.setStyleSheet("color: #94A3B8; font-size: 14px;")
-            self.status.setToolTip("키가 비어있음")
+            self._show_status("·", "mute", "키가 비어 있음")
             return
         self.test_btn.setEnabled(False)
-        self.test_btn.setText("…")
-        self.status.setText("")
-        self.status.setToolTip("5초 동안 이 단축키를 눌러보세요")
+        self.test_btn.setText("누르세요")
+        self._show_status("", "mute", "5초 동안 이 단축키를 눌러보세요")
         self._tester = HotkeyTester(combo, timeout_ms=5000)
         self._tester.result.connect(self._on_test_result)
         if not self._tester.start():
@@ -128,96 +96,72 @@ class _Row(QWidget):
         self.test_btn.setEnabled(True)
         self.test_btn.setText("테스트")
         if ok:
-            self.status.setText("✓")
-            self.status.setStyleSheet("color: #10B981; font-size: 14px; font-weight: 700;")
-            self.status.setToolTip("정상 작동")
+            self._show_status("✓", "success", "정상 작동")
         else:
-            self.status.setText("✗")
-            self.status.setStyleSheet("color: #EF4444; font-size: 14px; font-weight: 700;")
-            self.status.setToolTip("5초 안에 키 입력 못 받음 — 다른 앱과 충돌 가능")
+            self._show_status("✗", "error", "5초 안에 키 입력 못 받음 — 다른 앱과 충돌 가능")
         self._tester = None
 
 
-class HotkeyDialog(QDialog):
+class HotkeyDialog(ui.Dialog):
     def __init__(self, current: Dict[str, str], parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("단축키 설정")
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
-        self.setMinimumWidth(440)
-        self.setStyleSheet(
-            f"""
-            QDialog {{
-                background: {COLORS['bg_primary']};
-                font-family: {FONT_FAMILY};
-            }}
-            QLabel#hint {{
-                color: {COLORS['text_secondary']};
-                font-size: 12px;
-            }}
-            QDialogButtonBox QPushButton {{
-                background: {COLORS['bg_primary']};
-                border: 1px solid {COLORS['border_solid']};
-                border-radius: 6px;
-                padding: 6px 16px;
-                font-size: 13px;
-                color: {COLORS['text_primary']};
-                min-width: 64px;
-            }}
-            QDialogButtonBox QPushButton:hover {{
-                background: {COLORS['bg_secondary']};
-            }}
-            QDialogButtonBox QPushButton:default {{
-                background: #06B6D4;
-                color: white;
-                border: 1px solid #06B6D4;
-            }}
-            """
-        )
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 16)
-        outer.setSpacing(10)
-
-        hint = QLabel(
+        super().__init__("단축키 설정", parent=parent)
+        self.body.addWidget(ui.label(
             "입력란을 클릭하고 원하는 키를 누르세요 (Ctrl, Shift, Alt 조합 가능).\n"
-            "[테스트]를 누르면 5초 동안 그 키 입력을 받아 동작 여부 확인합니다."
-        )
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        outer.addWidget(hint)
+            "[테스트]를 누르면 5초 동안 그 키 입력을 받아 동작하는지 확인합니다.", 14, 560, "mute", wrap=True))
+        self.body.addSpacing(8)
 
+        rows = QWidget()
+        rows.setObjectName("hotkeyRows")
+        column = QVBoxLayout(rows)
+        column.setContentsMargins(0, 2, 0, 2)
+        column.setSpacing(0)
         self._rows: Dict[str, _Row] = {}
         for action, label in ACTION_LABELS:
-            qt_seq = pynput_to_qt(current.get(action, ""))
-            row = _Row(label, qt_seq)
+            row = _Row(label, pynput_to_qt(current.get(action, "")))
             self._rows[action] = row
-            outer.addWidget(row)
+            column.addWidget(row)
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet(f"color: {COLORS['border_solid']};")
-        outer.addWidget(sep)
+        # 낮은 화면에서는 줄만 스크롤하고 저장 단추는 늘 보이게 둔다.
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFocusPolicy(Qt.NoFocus)
+        scroll.setWidget(rows)
+        scroll.setStyleSheet("QScrollArea, QWidget#hotkeyRows { background: transparent; }")
+        screen = QGuiApplication.primaryScreen()
+        room = screen.availableGeometry().height() - 230 if screen is not None else 2000
+        wanted = rows.sizeHint()
+        scroll.setFixedHeight(min(wanted.height(), max(120, room)))
+        scroll.setMinimumWidth(max(500, wanted.width() + (14 if wanted.height() > room else 0)))
+        self.body.addWidget(scroll)
+        self.body.addSpacing(16)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.Reset | QDialogButtonBox.Save | QDialogButtonBox.Cancel
-        )
-        buttons.button(QDialogButtonBox.Save).setText("저장")
-        buttons.button(QDialogButtonBox.Cancel).setText("취소")
-        buttons.button(QDialogButtonBox.Reset).setText("기본값으로 초기화")
-        buttons.accepted.connect(self._on_accept)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.Reset).clicked.connect(self._reset_defaults)
-        outer.addWidget(buttons)
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        reset = ui.button("기본값으로 초기화", "line", 44)
+        reset.clicked.connect(self._reset_defaults)
+        cancel = ui.button("취소", "soft", 44, px=16)
+        cancel.clicked.connect(self.reject)
+        save = ui.button("저장", "black", 44, px=16)
+        save.clicked.connect(self._on_accept)
+        save.setDefault(True)
+        foot.addWidget(reset)
+        foot.addStretch(1)
+        foot.addWidget(cancel)
+        foot.addWidget(save)
+        self.body.addLayout(foot)
+        save.setFocus()
 
     def _reset_defaults(self) -> None:
-        confirm = QMessageBox.question(
-            self,
-            "단축키 초기화",
-            "모든 단축키를 기본값(Alt+숫자)으로 되돌릴까요?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if confirm != QMessageBox.Yes:
+        box = ui.MessageBox("단축키 초기화", "모든 단축키를 기본값으로 되돌릴까요?",
+                            "지금 정한 키가 Alt+숫자로 바뀝니다. [저장]을 눌러야 적용됩니다.", self)
+        reset = box.addButton("되돌리기", QMessageBox.AcceptRole)
+        cancel = box.addButton("취소", QMessageBox.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        if box.clickedButton() is not reset:
             return
         defaults = default_hotkeys()
         for action, row in self._rows.items():
@@ -230,10 +174,10 @@ class HotkeyDialog(QDialog):
         for action, row in self._rows.items():
             row.mark_invalid(action in invalid)
         if invalid:
-            QMessageBox.warning(
-                self,
+            self._tell(
                 "쓸 수 없는 단축키",
-                "전역 단축키로 등록할 수 없는 키가 있어 저장하지 않았습니다:\n\n"
+                "저장하지 않았습니다",
+                "전역 단축키로 등록할 수 없는 키가 있습니다.\n\n"
                 + "\n".join(f"• {self._label_for(a)} → {pynput_to_qt(bindings[a])}" for a in invalid)
                 + "\n\n✗ 표시된 줄을 다른 키로 바꾸거나 비워 주세요.",
             )
@@ -244,16 +188,21 @@ class HotkeyDialog(QDialog):
                 f"• {' / '.join(self._label_for(a) for a in actions)} → {pynput_to_qt(combo)}"
                 for combo, actions in conflicts.items()
             ]
-            QMessageBox.warning(
-                self,
+            self._tell(
                 "단축키 충돌",
-                "같은 키 조합이 여러 도구에 지정되어 있어요:\n\n"
+                "저장하지 않았습니다",
+                "같은 키 조합이 여러 도구에 지정되어 있습니다.\n\n"
                 + "\n".join(lines)
                 + "\n\n하나만 남기고 비워주세요.",
             )
             return
         self._final_bindings = bindings
         self.accept()
+
+    def _tell(self, title: str, heading: str, detail: str) -> None:
+        box = ui.MessageBox(title, heading, detail, self)
+        box.setEscapeButton(box.addButton("확인", QMessageBox.AcceptRole))
+        box.exec()
 
     def _collect_bindings(self) -> Dict[str, str]:
         out: Dict[str, str] = {}

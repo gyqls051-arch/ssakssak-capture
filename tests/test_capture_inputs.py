@@ -52,7 +52,7 @@ def test_unusable_combos_are_refused(combo):
 
 def test_dialog_marks_the_bad_row_and_does_not_save(monkeypatch):
     warnings = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *a: warnings.append(a[-1]))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: warnings.append(self.informativeText()))
     dialog = HotkeyDialog({"region": "<alt>+1", "full": "<alt>+2"})
     dialog._rows["full"].edit.setKeySequence(QKeySequence(Qt.Key_VolumeUp))
     dialog._on_accept()

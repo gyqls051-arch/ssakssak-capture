@@ -1,11 +1,11 @@
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QCursor,
-    QFont,
     QGuiApplication,
     QImage,
     QPainter,
+    QPainterPath,
     QPen,
     QPixmap,
 )
@@ -13,14 +13,16 @@ from PySide6.QtWidgets import QWidget
 
 import mss
 
+from . import ui
 from .capture_core import active_screen_info
 from .coords import logical_to_physical_point
 from .icons import render_pixmap
-from .tokens import FONT_FAMILY
+from .capture_exclude import exclude_from_capture
+from .tokens import COLORS, RADIUS
 
 
 def _build_eyedropper_cursor() -> QCursor:
-    body = render_pixmap("color", size=28, color="#1F2937")
+    body = render_pixmap("color", size=28, color=COLORS["ink"])
     outline = render_pixmap("color", size=28, color="#FFFFFF")
     composite = QPixmap(28, 28)
     composite.fill(Qt.transparent)
@@ -39,7 +41,7 @@ class ColorPickerOverlay(QWidget):
     SAMPLE_SIZE = 11
     SAMPLE_SCALE = 11
     MAGNIFIER_PAD = 8
-    LABEL_HEIGHT = 22
+    LABEL_HEIGHT = 36
     CURSOR_OFFSET = 22
 
     def __init__(self) -> None:
@@ -67,6 +69,8 @@ class ColorPickerOverlay(QWidget):
         self._refresh = QTimer(self)
         self._refresh.setInterval(33)
         self._refresh.timeout.connect(self._sample_and_update)
+        # 돋보기 자신을 다시 찍어 색으로 읽지 않게 한다.
+        exclude_from_capture(self)
 
     def begin(self) -> None:
         self._screen, self._virtual_geom, self._dpr = active_screen_info()
@@ -170,17 +174,19 @@ class ColorPickerOverlay(QWidget):
 
         if mx + size + 8 > self.width():
             mx = self._cursor_pos.x() - size - ox
-        if my + size + self.LABEL_HEIGHT + 8 > self.height():
+        if my + size + self.LABEL_HEIGHT + 12 > self.height():
             my = self._cursor_pos.y() - size - self.LABEL_HEIGHT - oy
 
         mag_rect = QRect(mx, my, size, size)
 
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255))
-        painter.drawRoundedRect(mag_rect.adjusted(-1, -1, 1, 1), 8, 8)
-
+        frame = QPainterPath()
+        frame.addRoundedRect(QRectF(mag_rect), RADIUS["image"], RADIUS["image"])
+        painter.fillPath(frame, QColor(COLORS["paper"]))
         if not self._magnifier_pixmap.isNull():
+            painter.save()
+            painter.setClipPath(frame)
             painter.drawPixmap(mag_rect, self._magnifier_pixmap)
+            painter.restore()
 
         scale = self.SAMPLE_SCALE
         cx = mx + (self.SAMPLE_SIZE // 2) * scale
@@ -194,23 +200,11 @@ class ColorPickerOverlay(QWidget):
         painter.setPen(pen_inner)
         painter.drawRect(center_rect.adjusted(1, 1, -1, -1))
 
-        border_pen = QPen(QColor(0, 0, 0, 30), 1)
-        painter.setPen(border_pen)
         painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(mag_rect, 8, 8)
+        painter.setPen(QPen(QColor(COLORS["ink"]), 5))
+        painter.drawPath(frame)
+        painter.setPen(QPen(QColor(COLORS["paper"]), 3))
+        painter.drawPath(frame)
 
-        label_rect = QRect(mx, my + size + 4, size, self.LABEL_HEIGHT)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(255, 255, 255))
-        painter.drawRoundedRect(label_rect, 4, 4)
-        painter.setPen(QPen(QColor(0, 0, 0, 30), 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(label_rect, 4, 4)
-
-        font = QFont()
-        font.setFamily(FONT_FAMILY.split(",")[0].strip().strip('"'))
-        font.setPixelSize(11)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QColor(26, 26, 26))
-        painter.drawText(label_rect, Qt.AlignCenter, self._current_hex)
+        ui.paint_capsule(painter, self._current_hex,
+                         QPoint(mag_rect.center().x(), mag_rect.bottom() + 6 + self.LABEL_HEIGHT // 2), self.rect())

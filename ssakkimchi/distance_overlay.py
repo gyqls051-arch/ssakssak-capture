@@ -1,12 +1,14 @@
 import math
 from typing import Optional
 
-from PySide6.QtCore import QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
+from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from . import ui
 from .capture_core import active_screen_info
-from .tokens import FONT_FAMILY
+from .capture_exclude import exclude_from_capture
+from .tokens import COLORS
 
 
 class DistanceOverlay(QWidget):
@@ -30,6 +32,7 @@ class DistanceOverlay(QWidget):
         self.setGeometry(self._virtual_geom)
         self._start: Optional[QPoint] = None
         self._cursor = QPoint(0, 0)
+        exclude_from_capture(self)
 
     def begin(self) -> None:
         self._start = None
@@ -82,7 +85,7 @@ class DistanceOverlay(QWidget):
         p.fillRect(self.rect(), QColor(0, 0, 0, 70))
 
         if self._start is None:
-            self._draw_hint(p, "두 점을 클릭해서 거리 측정  ·  ESC 취소")
+            self._draw_hint(p, "두 점을 클릭해 거리를 재세요 · Esc 취소")
             return
 
         start = self._start
@@ -91,8 +94,10 @@ class DistanceOverlay(QWidget):
         dy = end.y() - start.y()
         dist = math.sqrt(dx * dx + dy * dy)
 
-        pen = QPen(QColor("#10B981"), 1.5)
-        p.setPen(pen)
+        # 밝은 화면과 어두운 화면 모두에서 보이게 잉크색 위에 민트색을 겹친다.
+        p.setPen(QPen(QColor(COLORS["ink"]), 5))
+        p.drawLine(start, end)
+        p.setPen(QPen(QColor(COLORS["mint"]), 2))
         p.drawLine(start, end)
 
         self._draw_marker(p, start)
@@ -101,49 +106,14 @@ class DistanceOverlay(QWidget):
         self._draw_distance_label(p, end, abs(dx), abs(dy), dist)
 
     def _draw_marker(self, p: QPainter, pt: QPoint) -> None:
-        p.setBrush(QColor("#10B981"))
-        p.setPen(QPen(QColor(255, 255, 255), 1.5))
+        p.setBrush(QColor(COLORS["mint"]))
+        p.setPen(QPen(QColor(COLORS["ink"]), 2))
         p.drawEllipse(pt, 5, 5)
 
     def _draw_distance_label(self, p: QPainter, near: QPoint, dx: int, dy: int, dist: float) -> None:
         text = f"{int(round(dist))} px   ·   {dx} × {dy}"
-        font = QFont()
-        font.setFamily(FONT_FAMILY.split(",")[0].strip().strip('"'))
-        font.setPixelSize(12)
-        font.setBold(True)
-        p.setFont(font)
-        metrics = p.fontMetrics()
-        pad_x, pad_y = 10, 6
-        w = metrics.horizontalAdvance(text) + pad_x * 2
-        h = metrics.height() + pad_y * 2
-
-        bx = near.x() + 14
-        by = near.y() + 14
-        if bx + w + 4 > self.width():
-            bx = near.x() - w - 14
-        if by + h + 4 > self.height():
-            by = near.y() - h - 14
-
-        bg = QRect(bx, by, w, h)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#10B981"))
-        p.drawRoundedRect(bg, 8, 8)
-        p.setPen(QColor(255, 255, 255))
-        p.drawText(bg, Qt.AlignCenter, text)
+        below = near.y() + 64 < self.height()
+        ui.paint_capsule(p, text, QPoint(near.x(), near.y() + (36 if below else -36)), self.rect())
 
     def _draw_hint(self, p: QPainter, text: str) -> None:
-        font = QFont()
-        font.setFamily(FONT_FAMILY.split(",")[0].strip().strip('"'))
-        font.setPixelSize(13)
-        p.setFont(font)
-        metrics = p.fontMetrics()
-        w = metrics.horizontalAdvance(text) + 32
-        h = 36
-        x = (self.width() - w) // 2
-        y = self.height() - h - 80
-        bg = QRect(x, y, w, h)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 240))
-        p.drawRoundedRect(bg, 10, 10)
-        p.setPen(QColor(26, 26, 26))
-        p.drawText(bg, Qt.AlignCenter, text)
+        ui.paint_capsule(p, text, QPoint(self.width() // 2, self.height() - 98), self.rect())

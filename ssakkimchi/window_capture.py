@@ -5,7 +5,6 @@ from typing import List, Optional, Set, Tuple
 from PySide6.QtCore import QObject, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
-    QFont,
     QGuiApplication,
     QImage,
     QPainter,
@@ -13,9 +12,11 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from . import ui
 from .capture_core import grab_qimage, virtual_desktop_geometry
+from .capture_exclude import exclude_from_capture
 from .coords import cursor_physical_pos, physical_to_logical_rect
-from .tokens import FONT_FAMILY
+from .tokens import COLORS
 
 
 _user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
@@ -114,6 +115,8 @@ class _HighlightOverlay(QWidget):
         self._target_rect = QRect()
         self._virtual_geom = virtual_desktop_geometry()
         self.setGeometry(self._virtual_geom)
+        # 클릭하고 바로 찍으므로, 사라지기 전의 테두리가 결과에 들어가지 않게 한다.
+        exclude_from_capture(self)
 
     def begin(self) -> None:
         self._virtual_geom = virtual_desktop_geometry()
@@ -171,9 +174,13 @@ class _HighlightOverlay(QWidget):
         p.fillRect(self.rect(), QColor(0, 0, 0, 1))
         if self._target_rect.width() > 0:
             inner = self._target_rect
-            pen = QPen(QColor("#06B6D4"), 3)
-            p.setPen(pen)
-            p.setBrush(QColor(6, 182, 212, 36))
+            fill = QColor(COLORS["mint"])
+            fill.setAlpha(46)
+            p.setBrush(fill)
+            p.setPen(QPen(QColor(COLORS["ink"]), 7))
+            p.drawRect(inner)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(COLORS["mint"]), 4))
             p.drawRect(inner)
 
 
@@ -189,7 +196,8 @@ class _HintBanner(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setFixedSize(380, 44)
+        self.setFixedSize(420, 48)
+        exclude_from_capture(self)
 
     def begin(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -204,17 +212,7 @@ class _HintBanner(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 240))
-        p.drawRoundedRect(self.rect(), 12, 12)
-        font = QFont()
-        font.setFamily(FONT_FAMILY.split(",")[0].strip().strip('"'))
-        font.setPixelSize(13)
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(QColor(26, 26, 26))
-        p.drawText(self.rect(), Qt.AlignCenter, "캡처할 창에 마우스를 올리고 클릭  ·  ESC 취소")
+        ui.paint_capsule(p, "캡처할 창에 마우스를 올리고 클릭하세요 · Esc 취소", self.rect().center(), self.rect())
 
 
 class WindowCaptureSession(QObject):
