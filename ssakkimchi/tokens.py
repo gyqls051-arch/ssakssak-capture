@@ -1,6 +1,6 @@
 """색과 치수. 싹싹김치 공통 디자인 값(2026-12-16)을 그대로 옮긴 것."""
 
-APP_NAME = "싹싹김치 캡쳐 도구"
+APP_NAME = "싹싹캡처"
 # 작업 표시줄에서 창을 묶고 아이콘을 고르는 이름. tools/installer.iss의 바로가기와 같아야 한다.
 APP_USER_MODEL_ID = "SsakKimchi.Capture"
 
