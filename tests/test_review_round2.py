@@ -186,8 +186,8 @@ def closing(rec, launch, monkeypatch, qapp):  # noqa: F811
 def test_2_keep_only_the_source_is_obeyed(rec, closing, clip):  # noqa: F811
     app = closing("원본 영상만 남기고 종료")
     assert app._quitting
-    left, = videos(rec.final, rec.work)
-    assert left.read_bytes() == clip
+    # 이미 저장 폴더에 놓인 GIF는 다시 지우지 않으므로 함께 남는다
+    assert [p for p in videos(rec.final, rec.work) if p.read_bytes() == clip]
     (path, state), = recording.recover_sessions(journal.load())
     assert state == "whole" and path.read_bytes() == clip
 
@@ -207,8 +207,7 @@ def test_2_conversion_ending_just_before_cancel_keeps_the_source(rec, qapp, clip
     rec._gif_worker.wait(20000)
     rec.cancel()
     pump(qapp, seconds=.5)
-    left, = videos(rec.final, rec.work)
-    assert left.read_bytes() == clip and rec.done == []
+    assert [p for p in videos(rec.final, rec.work) if p.read_bytes() == clip] and rec.done == []
 
 
 def test_2_stop_finishing_after_cancel_starts_nothing(rec, qapp, clip):  # noqa: F811
@@ -315,7 +314,7 @@ def scroll(launch, home, monkeypatch, qapp):  # noqa: F811
         for _ in range(pages + 20):
             item._tick()
         assert pump(qapp, lambda: app._scroll_controller is None, 60)
-        image, = (home / "captures").glob("*_scroll.png")
+        image, = (home / "captures").glob("*_scroll_*.png")
         return app, toasts, QImage(str(image)).height()
 
     return run

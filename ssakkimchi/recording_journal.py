@@ -24,6 +24,8 @@ log = get_logger("recording_journal")
 # 함께 켜져도 우리 작업 파일이 걸리지 않게 그 두 모양을 쓰지 않는다 (2026-12-16).
 TEMP_PREFIX = "ssakrec_"
 _ID = re.compile(r"[0-9a-f]{32}")
+# 기록에 적혀 있어도 이 종류만 지운다. 원본(.mp4)은 어디에 적혀 있든 원본으로 본다.
+_DISPOSABLE = ("gif", "colors.png", "part", "repack.mp4")
 _SOURCE = re.compile(TEMP_PREFIX + r"[0-9a-f]{32}\.mp4")
 _lock = threading.Lock()
 
@@ -36,12 +38,13 @@ def _path() -> Path:
 class Session:
     """files: 남겨야 할 영상. temps: 다시 만들 수 있는 중간 파일.
 
-    moved: 작업 파일 → (옮기기로 한 최종 위치, 그 이름으로 바뀔 파일). 이름을 바꾸기 직전에 적는다.
-    바뀔 파일이 사라지고 최종 위치에 파일이 있으면 옮긴 것이다. 도중에 꺼져도 두 벌을 만들지 않는다."""
+    moved: 작업 파일 → (옮기기로 한 최종 위치, 그 이름으로 바뀔 파일, 그 내용의 sha256).
+    이름을 바꾸기 직전에 적는다. 도중에 꺼지면 다음 실행이 내용을 비교해 이미 옮긴 것을 알아본다.
+    원본의 이름만 바꾸는 것이면 지울 것이 없으므로 sha256은 빈 문자열이다."""
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     files: list[Path] = field(default_factory=list)
     temps: list[Path] = field(default_factory=list)
-    moved: dict[Path, tuple[Path, Path]] = field(default_factory=dict)
+    moved: dict[Path, tuple[Path, Path, str]] = field(default_factory=dict)
     started: datetime = field(default_factory=datetime.now)
 
     def path(self, folder: Path, ext: str) -> Path:
@@ -50,6 +53,9 @@ class Session:
 
     def owns(self, path: Path) -> bool:
         return path.name.startswith(f"{TEMP_PREFIX}{self.id}.")
+
+    def is_disposable(self, path: Path) -> bool:
+        return any(path == self.path(path.parent, ext) for ext in _DISPOSABLE)
 
     def temp(self, folder: Path, ext: str) -> Path:
         """중간 파일 경로를 정하고 적어 둔다."""
@@ -84,13 +90,20 @@ def _read() -> dict[str, Session]:
         for key in ("files", "temps"):
             values = entry.get(key)
             for path in map(_as_path, values if isinstance(values, list) else []):
-                if path is not None and session.owns(path):
-                    getattr(session, key).append(path)
+                if path is None:
+                    continue
+                if path == session.path(path.parent, "mp4") or (key == "files" and path.suffix == ".gif"):
+                    if session.owns(path) and path not in session.files:
+                        session.files.append(path)
+                elif session.is_disposable(path) and path not in session.temps:
+                    session.temps.append(path)
         moved = entry.get("moved")
         for src, value in moved.items() if isinstance(moved, dict) else []:
-            paths = [_as_path(p) for p in (src, *value)] if isinstance(value, list) else []
-            if len(paths) == 3 and None not in paths and session.owns(paths[0]) and session.owns(paths[2]):
-                session.moved[paths[0]] = (paths[1], paths[2])
+            if not isinstance(value, list) or len(value) != 3 or not isinstance(value[2], str):
+                continue
+            src, dst, via = (_as_path(p) for p in (src, *value[:2]))
+            if None not in (src, dst, via) and session.owns(src) and session.owns(via):
+                session.moved[src] = (dst, via, value[2])
         out[session.id] = session
     return out
 
@@ -102,7 +115,8 @@ def _change(change) -> None:
             change(sessions)
             write_json(_path(), {"sessions": [
                 {"id": s.id, "files": [str(p) for p in s.files], "temps": [str(p) for p in s.temps],
-                 "moved": {str(src): [str(dst), str(via)] for src, (dst, via) in s.moved.items()}}
+                 "moved": {str(src): [str(dst), str(via), digest]
+                           for src, (dst, via, digest) in s.moved.items()}}
                 for s in sessions.values()]})
         except (OSError, ValueError):
             # 적지 못해도 파일은 그대로 남는다. 다음 실행 때 unrecorded()가 찾아 위치를 알린다.

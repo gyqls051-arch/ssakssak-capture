@@ -83,7 +83,7 @@ def image():
 def test_full_cycle_keeps_every_setting(launch, home, qapp):
     app = launch()
     app._on_region_captured(image())
-    saved = list((home / "captures").glob("*_region.png"))
+    saved = list((home / "captures").glob("*_region_*.png"))
     assert len(saved) == 1 and saved[0].name in app._preview._meta.text()
     app._on_color_picked("#12ab34")
     app._data["settings"]["hotkeys"]["full"] = "<ctrl>+<page_up>"
