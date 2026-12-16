@@ -1,5 +1,6 @@
 """독립 리뷰(2026-12-16)가 막은 항목. 공개 동작만 써서 옛 코드에서도 그대로 돌려 볼 수 있다."""
 import importlib.util
+import inspect
 import json
 import os
 import subprocess
@@ -259,42 +260,21 @@ main.main()
     assert "STARTED" in again.communicate(timeout=60)[0]  # 꺼진 뒤에는 다시 켜진다
 
 
-# --- 7. 자동 확인을 끄면 배너도 접속하지 않음 ---
+# --- 7. 종료 배너는 앱에 든 그림과 링크만 씀 ---
 
-@pytest.fixture
-def promo(monkeypatch):
-    requests = []
-    monkeypatch.setattr(exit_ad, "fetch_remote_banner", lambda *a: requests.append(a))
-    return requests
-
-
-def test_7_promo_is_not_requested_when_switched_off(launch, home, monkeypatch, promo):  # noqa: F811
-    home.mkdir(parents=True)
-    update_check.set_auto_check_enabled(home / "update_prefs.json", False)
-    checks = []
-    monkeypatch.setattr(app_module, "check_for_update", lambda *a, **k: checks.append(a))
-    monkeypatch.setattr(exit_ad, "fetch_remote_banner", lambda *a: promo.append(a))
+def test_7_start_has_no_promo_fetch_path(launch):  # noqa: F811
+    source = inspect.getsource(app_module.SsakKimchiApp.start)
+    assert "promo" not in source and "fetch_remote_banner" not in source
+    assert not hasattr(exit_ad, "fetch_remote_banner")
     launch()
-    assert promo == [] and len(checks) == 1
 
 
-def test_7_promo_is_requested_when_on(launch, monkeypatch, promo):  # noqa: F811
-    monkeypatch.setattr(exit_ad, "fetch_remote_banner", lambda *a: promo.append(a))
-    launch()
-    assert len(promo) == 1
-
-
-def test_7_switching_off_goes_back_to_the_bundled_banner(launch, home, monkeypatch, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("auto_check", [True, False])
+def test_7_update_preference_never_changes_the_bundled_banner(launch, home, monkeypatch, auto_check):  # noqa: F811
     from test_restart_state import REAL_SHOW_EXIT_AD
-    remote = tmp_path / "remote.png"
-    picture = QImage(90, 30, QImage.Format_RGB32)
-    picture.fill(0xFF0000)
-    picture.save(str(remote))
     app = launch()
-    monkeypatch.setattr(exit_ad, "_remote_banner", {"enabled": True, "title": "원격 제목"})
-    monkeypatch.setattr(exit_ad, "_remote_image_path", remote)
     home.mkdir(parents=True, exist_ok=True)
-    update_check.set_auto_check_enabled(home / "update_prefs.json", False)
+    update_check.set_auto_check_enabled(home / "update_prefs.json", auto_check)
     shown = []
     monkeypatch.setattr(exit_ad.ExitAdDialog, "exec",
                         lambda self: shown.append((self.windowTitle(), exit_ad._load_ad_image().width())))

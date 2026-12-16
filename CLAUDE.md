@@ -38,7 +38,7 @@ package.bat
 - `main.py` — 엔트리 (logging + single instance + SsakKimchiApp)
 - `ssakkimchi/app.py` — 오케스트레이션. `quit()`에서 `_show_exit_ad()` hook
 - `ssakkimchi/recording.py` — RecordingController + GIF 2-pass + Job Object
-- `ssakkimchi/exit_ad.py` — 종료 팝업 배너 다이얼로그. 맨 위 **★배너 설정★ 블록**(`BANNER_ENABLED`/`BANNER_IMAGE`/`BANNER_URL`/`BANNER_TITLE`/`BANNER_SUBTITLE`/`BANNER_DESC`/`BANNER_BUTTON`/`BANNER_ACCENT`)만 고치면 배너 교체 가능. 이미지(assets/exit_ad.png) 우선, 없으면 텍스트 카드. 기본값=OFFCUT STUDIO 홍보(자매 제품). `app.py._show_exit_ad`가 `BANNER_ENABLED` 확인 후 표시. (`STUDIO_URL`은 `BANNER_URL` 하위호환 별칭)
+- `ssakkimchi/exit_ad.py` — 종료 팝업 배너 다이얼로그. 맨 위 **★배너 설정★ 블록**(`BANNER_ENABLED`/`BANNER_IMAGE`/`BANNER_URL`/`BANNER_TITLE`/`BANNER_SUBTITLE`/`BANNER_DESC`/`BANNER_BUTTON`/`BANNER_ACCENT`)만 고치면 배너 교체 가능. 이미지(`assets/promo/popup_exit.png`) 우선, 없으면 텍스트 카드. 기본값=OFFCUT STUDIO 홍보(자매 제품), 링크 `https://www.offcut.dev/`. 배너 그림과 링크는 앱에 구워 넣은 값만 쓰고 인터넷에서 받아 바꾸지 않음. `app.py._show_exit_ad`가 `BANNER_ENABLED` 확인 후 표시.
 - `ssakkimchi/region_capture.py` — 단일 모니터 overlay (Qt6 듀얼모니터 이슈 회피용)
 - `ssakkimchi/coords.py` — 물리↔논리 좌표 변환 헬퍼 (Win32/DWM/mss=물리, Qt=논리). 모니터 매칭은 원점 정렬+크기 검증 위상 방식
 - `ssakkimchi/shell_utils.py` — `reveal_in_explorer()` (explorer `/select,` 공용 헬퍼)
@@ -48,13 +48,13 @@ package.bat
 - `ssakkimchi/logging_setup.py` — 5MB×3 rotate (`~/.ssakkimchi/logs/ssakkimchi.log`)
 - `ssakkimchi/version.py` — VERSION 상수 (배포 시 수정)
 - `build.spec` / `tools/installer.iss` / `tools/package.py` — 빌드 파이프라인
-- `assets/` — `exit_ad.png` 들어갈 곳 (현재 비어있음 → 텍스트 fallback)
+- `assets/` — `promo/popup_exit.png` 종료 배너, `brand/` 아이콘, `fonts/` Pretendard와 라이선스
 
 ---
 
 ## 비-자명한 결정 사항 (실수 방지)
 - **Windows 전용으로 확정 (2026-07-09, 사용자 결정).** macOS 포팅 안 함 — 코어가 winreg/Win32/DWM/gdigrab 의존이라 맥에선 임포트조차 실패하고, 맥엔 Shottr 등 기존 강자가 있어 배포 가치도 없음. 맥이 필요해지면 이 repo와 무관하게 Swift/ScreenCaptureKit 네이티브 앱을 새로 만들기로 함. **이 repo에서 크로스플랫폼 추상화 작업 금지.**
-- **자매 제품 OFFCUT STUDIO + `https://offcut.app`(STUDIO_URL)은 리브랜딩 대상 아님.** 종료 광고는 별개 브랜드인 OFFCUT STUDIO를 홍보하므로 그대로 둠. 캡처 앱 본체만 싹싹김치.
+- **자매 제품 OFFCUT STUDIO + `https://www.offcut.dev/`(종료 배너 링크)은 리브랜딩 대상 아님.** 종료 광고는 별개 브랜드인 OFFCUT STUDIO를 홍보하므로 그대로 둠. 캡처 앱 본체만 싹싹김치.
 - **부분캡처 overlay는 마우스 있는 화면 1개만 덮음.** 가상 데스크톱 전체 덮으면 Qt6가 mouse event 못 받음 (BenQ 듀얼모니터 환경에서 실측).
 - **`Signal(Path, ...)`은 안 됨 → `Signal(object, ...)` 써야 함.** Qt는 Path 타입 모름.
 - **`recording.stop()`은 데몬 스레드에서 `proc.wait()` 호출.** 동기 호출하면 UI 326ms 블록 (0.5ms로 600× 개선).

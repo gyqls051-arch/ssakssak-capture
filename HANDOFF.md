@@ -7,7 +7,7 @@
 **v1.0.4 빌드·릴리즈 완료 + 싹싹김치 공홈 게시 완료** — https://github.com/gyqls051-arch/ssakssak-capture/releases/tag/v1.0.4
 DPI/멀티모니터 버그 수정 + 인코더 폴백 업그레이드 + 프리즈 프레임 캡처 (계획서 Phase 1+2).
 **Windows 전용으로 확정** — macOS 작업 금지 (CLAUDE.md 비-자명 결정).
-👉 **다음 할 일: ① 실기 테스트 2건(아래), ② 종료 배너 이미지(사용자 제공 대기), ③ 기능 개발은 계획서 Phase 3부터**
+👉 **다음 할 일: ① 실기 테스트 2건(아래), ② 기능 개발은 계획서 Phase 3부터**
 
 ## 🌐 공홈 게시 (2026-07-11)
 - 라이브: https://ssakssak-landing.vercel.app/capture.html (+ 메인에 캡처 카드 섹션)
@@ -45,12 +45,13 @@ DEVELOPMENT_PLAN.md §8 매트릭스 중 자동화로 검증 못 한 2건:
 빌드+기동 스모크는 완료됨 (프로즌 빌드 v1.0.4 "entering event loop" 확인, 2026-07-09).
 ⚠ 버전을 올릴 곳과 공개 순서는 [docs/release.md](docs/release.md). 빠뜨리면 `tools/check_versions.py`가 실패한다.
 
-## ⏭️ 다음 할 일 2 — 종료 배너 (사용자가 이미지+링크 줄 예정)
+## ⏭️ 다음 할 일 2 — 종료 배너를 바꿀 때
 
 1. **이미지**: 지금 배너는 `assets/promo/popup_exit.png` (720×540, 2026-12-16 확정). 바꾸려면 같은 이름으로 덮어쓴다.
 2. **링크**: `ssakkimchi/exit_ad.py` 맨 위에서 `BANNER_URL = "<받은 링크>"`.
    - 싹싹김치 자체 배너로 갈 거면 `BANNER_TITLE / BANNER_SUBTITLE / BANNER_DESC / BANNER_BUTTON / BANNER_ACCENT` 도 수정.
    - 배너 끄려면 `BANNER_ENABLED = False`. 클릭/버튼 없는 단순 배너는 `BANNER_URL = ""`.
+   - 배너 그림과 링크는 앱에 구워 넣는 값만 쓴다. 인터넷에서 `promo.json`이나 그림을 받아 바꾸는 길을 다시 만들지 않는다.
 3. 재빌드 → 릴리즈 재첨부(`gh release upload vX.Y.Z <exe> --clobber`). 상세는 [docs/exit-banner.txt](docs/exit-banner.txt).
 
 ## 📌 확정된 방향 (뒤집지 말 것)

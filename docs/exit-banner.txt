@@ -18,4 +18,4 @@ ssakkimchi/exit_ad.py 맨 위 "★배너 설정★" 블록만 고치면 됩니�
 - BANNER_ACCENT   : 텍스트 카드의 바탕색 (예 "#19181E")
 
 ※ 현재 기본값은 OFFCUT STUDIO 추천 배너입니다 (URL: https://www.offcut.dev/).
-   링크는 원격 promo.json 으로 바꿀 수 없습니다.
+   배너 그림과 링크는 앱에 구워 넣은 값만 씁니다. 인터넷에서 promo.json이나 그림을 받아 바꾸지 않습니다.

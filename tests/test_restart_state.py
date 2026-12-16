@@ -51,7 +51,6 @@ def launch(home, monkeypatch, qapp):
     toasts = []
     monkeypatch.setattr(app_module.Toast, "show_text", lambda text, **_k: toasts.append(text))
     monkeypatch.setattr(app_module, "check_for_update", lambda *a, **k: None)
-    monkeypatch.setattr(exit_ad, "fetch_remote_banner", lambda *_a: None)
     monkeypatch.setattr(SsakKimchiApp, "_show_exit_ad", lambda self: None)
     monkeypatch.setattr(app_module.QApplication, "quit", lambda: None)
     monkeypatch.setattr(app_module, "reveal_in_explorer", lambda _p: None)
