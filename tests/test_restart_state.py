@@ -347,6 +347,9 @@ class FakeRecorder:
     def cancel(self):
         self.cancelled += 1
 
+    def hold_source(self, hold):
+        pass
+
 
 @pytest.fixture
 def recording_app(launch, monkeypatch):

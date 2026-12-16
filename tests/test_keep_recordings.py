@@ -36,7 +36,8 @@ def clip(tmp_path_factory):
 @pytest.fixture(params=["captures", "캡처"], ids=["direct", "workspace"])
 def rec(request, monkeypatch, tmp_path, qapp, clip, home):  # noqa: F811
     """GIF용 녹화를 막 정지한 상태. 저장 폴더가 영문이면 바로, 한글이면 작업 폴더를 거친다."""
-    final, work = tmp_path / request.param, tmp_path / "ssakkimchi_recording"
+    monkeypatch.setattr(recording.tempfile, "gettempdir", lambda: str(tmp_path))
+    final, work = tmp_path / request.param, recording._workspace()
     final.mkdir()
     work.mkdir()
     monkeypatch.setattr(recording, "find_ffmpeg", lambda: str(FFMPEG))
@@ -70,7 +71,7 @@ def assert_kept(item, clip):
     (message, kept), = item.errors
     assert item.done == [] and message
     assert kept.read_bytes() == clip and recording._recording_is_readable(kept)
-    assert kept.parent == item.final and kept.suffix == ".mp4" and "rec_tmp" not in kept.name
+    assert kept.parent == item.final and kept.suffix == ".mp4" and "ssakrec" not in kept.name
     assert names(item.final) == [kept.name] and names(item.work) == []
     assert not item.is_active()
 
@@ -149,7 +150,7 @@ def test_unsure_source_is_kept_beside_the_gif(rec, monkeypatch, clip):
     rec.run()
     assert rec.errors == [] and kept[0].read_bytes() == clip
     assert names(rec.final) == sorted([rec.done[0].name, kept[0].name]) and names(rec.work) == []
-    assert "rec_tmp" not in kept[0].name
+    assert "ssakrec" not in kept[0].name
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -227,7 +228,7 @@ def test_process_killed_during_conversion_keeps_the_source(tmp_path, monkeypatch
         "item._after_ffmpeg_stop(); app.exec()\n")
     child = REAL_POPEN([sys.executable, "-B", "-c", code, str(ROOT), str(FFMPEG), str(captures), str(source)])
     end = time.monotonic() + 30
-    while not any(p.stat().st_size for p in captures.glob("rec_tmp_*.gif")) and time.monotonic() < end:
+    while not any(p.stat().st_size for p in captures.glob("ssakrec_*.gif")) and time.monotonic() < end:
         assert child.poll() is None
         time.sleep(.01)
     child.kill()
@@ -387,7 +388,7 @@ def test_app_closing_while_recording_leaves_a_playable_video(tmp_path, qapp):
 def test_start_moves_leftovers_and_tells_where(launch, home, monkeypatch, tmp_path, clip, qapp):  # noqa: F811
     monkeypatch.setattr(recording, "find_ffmpeg", lambda: str(FFMPEG))
     monkeypatch.setattr(recording.tempfile, "gettempdir", lambda: str(tmp_path))
-    captures, work = home / "captures", tmp_path / "ssakkimchi_recording"
+    captures, work = home / "captures", recording._workspace()
     captures.mkdir(parents=True)
     work.mkdir()
     converting, broken = recording.RecordingController(), recording.RecordingController()
@@ -418,9 +419,9 @@ def test_leftover_stays_when_it_cannot_be_moved(rec, monkeypatch, clip):
     source = rec._mp4_path
     with monkeypatch.context() as m:
         m.setattr(recording, "_place", disk_full)
-        assert recording.recover_sessions(journal.load()) == []
+        assert recording.recover_sessions(journal.load()) == [(source, "left")]
         m.setattr(recording, "captures_dir", disk_full)
-        assert recording.recover_sessions(journal.load()) == []
+        assert recording.recover_sessions(journal.load()) == [(source, "left")]
     assert source.read_bytes() == clip
     assert len(recording.recover_sessions(journal.load())) == 1  # 다음 실행 때 다시 시도한다
 

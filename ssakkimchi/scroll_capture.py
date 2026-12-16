@@ -57,7 +57,7 @@ class _StitchWorker(QThread):
 
 
 class ScrollCaptureController(QObject):
-    finished = Signal(QImage, bool)  # (이미지, 끝까지 이어졌는지)
+    finished = Signal(QImage, bool, bool)  # (이미지, 빠짐없이 이어졌는지, 한도에 닿아 도중에 멈췄는지)
     cancelled = Signal(str)          # 사용자에게 보여 줄 이유
     progress = Signal(int)
     _esc_pressed = Signal()
@@ -81,6 +81,7 @@ class ScrollCaptureController(QObject):
         self._sct = None
         self._key_listener = None
         self._finalized = False
+        self._hit_limit = False
         self._stitch_worker: Optional[_StitchWorker] = None
 
     def start(self) -> None:
@@ -150,7 +151,7 @@ class ScrollCaptureController(QObject):
 
     def _on_stitch_done(self, qimg: QImage, complete: bool) -> None:
         self._release_worker()
-        self.finished.emit(qimg, complete)
+        self.finished.emit(qimg, complete, self._hit_limit)
 
     def _on_stitch_failed(self) -> None:
         self._release_worker()
@@ -180,9 +181,6 @@ class ScrollCaptureController(QObject):
     def _tick(self) -> None:
         if self._finalized:
             return
-        if len(self._frames) >= MAX_FRAMES:
-            self.stop()
-            return
         new_frame = self._grab_frame()
         if new_frame is None:
             return
@@ -197,6 +195,11 @@ class ScrollCaptureController(QObject):
                     self.stop()
                 return
             self._idle_count = 0
+        if len(self._frames) >= MAX_FRAMES:
+            # 새 화면이 더 있는데 담지 못한다. 마침 한도에서 스크롤이 끝난 것은 위에서 정상으로 끝난다.
+            self._hit_limit = True
+            self.stop()
+            return
         self._frames.append(new_frame)
         self.progress.emit(len(self._frames))
 

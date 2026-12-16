@@ -37,6 +37,16 @@ def main():
                                     "작업 관리자에서 끝낸 뒤 다시 켜 주세요.")
         sys.exit(0)
 
+    # 앱을 만드는 동안에도 다른 실행이 우리를 알아보게 먼저 연다.
+    # 1.0.7 이하는 파일 잠금을 모르고 이 연결만 확인한다. 요청은 이벤트 루프가 돌 때 처리된다.
+    ssakkimchi = None
+
+    def handle_other_launch(_message: str) -> None:
+        if ssakkimchi is not None:
+            ssakkimchi.bring_to_front()
+
+    _server = InstanceServer(handle_other_launch)
+
     try:
         ssakkimchi = SsakKimchiApp()
     except Exception:
@@ -48,11 +58,6 @@ def main():
     app.aboutToQuit.connect(ssakkimchi._restore_prtsc_on_exit)
     # 같은 경로에서 녹화 중이던 영상도 열리는 파일로 마무리한다.
     app.aboutToQuit.connect(ssakkimchi._recorder.cancel)
-
-    def handle_other_launch(_message: str) -> None:
-        ssakkimchi.bring_to_front()
-
-    _server = InstanceServer(handle_other_launch)
 
     try:
         ssakkimchi.start()

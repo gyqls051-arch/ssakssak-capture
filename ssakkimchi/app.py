@@ -51,7 +51,7 @@ from .ssak_installer import Client as UpdateClient, Config as UpdateConfig
 
 log = get_logger("app")
 from .region_capture import RegionCaptureOverlay
-from .scroll_capture import ScrollCaptureController
+from .scroll_capture import MAX_FRAMES, ScrollCaptureController
 from .shell_utils import reveal_in_explorer
 from .storage import load_data, prtsc_record, save_data
 from .toast import Toast
@@ -739,15 +739,21 @@ class SsakKimchiApp:
         if count > 1 and count % 4 == 0:
             Toast.show_text(f"📸 스크롤 캡처 · {count}장", duration_ms=900)
 
-    def _on_scroll_finished(self, image: QImage, complete: bool) -> None:
+    def _on_scroll_finished(self, image: QImage, complete: bool, hit_limit: bool) -> None:
         self._scroll_controller = None
         self._restore_after_capture()
-        self._deliver_capture(
-            image, kind="scroll",
-            label="스크롤 캡처됨" if complete else "스크롤 캡처 · 이어진 곳 확인 필요")
+        label = ("스크롤 캡처 · 끝까지 담지 못함" if hit_limit else
+                 "스크롤 캡처됨" if complete else "스크롤 캡처 · 이어진 곳 확인 필요")
+        self._deliver_capture(image, kind="scroll", label=label)
+        notes = []
+        if hit_limit:
+            notes.append(f"페이지를 끝까지 담지 못했습니다 · 한 번에 담는 {MAX_FRAMES}장을 다 썼습니다\n"
+                         "나머지는 이어지는 곳부터 다시 캡처해 주세요")
         if not complete:
-            Toast.show_text("겹치는 곳을 확신할 수 없는 곳은 주황색 선으로 표시하고 모두 남겼습니다\n"
-                            "선 앞뒤로 같은 내용이 또 나오거나 빠진 곳이 있을 수 있습니다", duration_ms=6000)
+            notes.append("겹치는 곳을 확신할 수 없는 곳은 주황색 선으로 표시하고 모두 남겼습니다\n"
+                         "선 앞뒤로 같은 내용이 또 나오거나 빠진 곳이 있을 수 있습니다")
+        if notes:
+            Toast.show_text("\n".join(notes), duration_ms=6000 * len(notes))
 
     def _on_scroll_cancelled(self, reason: str) -> None:
         self._scroll_controller = None
@@ -897,7 +903,7 @@ class SsakKimchiApp:
         if saved_elsewhere(Path(path)):
             where = f"\n지정한 폴더를 쓸 수 없어 다른 곳에 저장됨: {Path(path).parent}"
         if kept is not None:
-            where += f"\n원본 영상이 온전한지 확신할 수 없어 함께 남겼습니다: {kept}"
+            where += f"\nGIF가 온전한지 확신할 수 없어 원본 영상도 남겼습니다: {kept}"
         Toast.show_text(f"{label}\n{Path(path).name}{where}",
                         duration_ms=8000 if kept else 4000 if where else 2600)
         reveal_in_explorer(Path(path))
@@ -905,14 +911,19 @@ class SsakKimchiApp:
             self.quit()
 
     def _on_recordings_recovered(self, found) -> None:
-        notes = {"whole": "", "partial": " · 끝부분이 없을 수 있음", "damaged": " · 열리지 않을 수 있음"}
-        lines = [f"{path.name}{notes[state]}" for path, state in found[:3]]
+        notes = {"whole": "", "partial": " · 끝부분이 없을 수 있음", "damaged": " · 열리지 않을 수 있음",
+                 "left": " · 저장 폴더로 옮기지 못해 그대로 둠"}
+        folder = found[0][0].parent
+        # 폴더가 다른 영상은 어디 있는지 알 수 있게 전체 경로를 쓴다.
+        lines = [f"{path.name if path.parent == folder else path}{notes[state]}" for path, state in found[:3]]
         if len(found) > 3:
             lines.append(f"외 {len(found) - 3}개")
-        first = found[0][0]
-        Toast.show_text("지난번에 마치지 못한 녹화를 남겨 두었습니다\n" + "\n".join([str(first.parent), *lines]),
+        Toast.show_text("지난번에 마치지 못한 녹화를 남겨 두었습니다\n" + "\n".join([str(folder), *lines]),
                         duration_ms=8000)
-        reveal_in_explorer(first)
+        # 그대로 둔 영상은 켤 때마다 알리므로 탐색기까지 열지는 않는다.
+        moved = [path for path, state in found if state != "left"]
+        if moved:
+            reveal_in_explorer(moved[0])
 
     def _on_recording_failed(self, message: str, kept=None) -> None:
         self._record_mode = None
@@ -1052,11 +1063,17 @@ class SsakKimchiApp:
         box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         exclude_from_capture(box)  # 묻는 창이 녹화에 찍히지 않게
         self._quit_prompt_open = True
+        # 고르는 사이에 변환이 끝나도 "원본 영상만 남기고 종료"를 지킬 수 있게 원본을 붙잡아 둔다.
+        self._recorder.hold_source(True)
+        leaving = False
         try:
             box.exec()
+            leaving = leave is not None and box.clickedButton() is leave
         finally:
             self._quit_prompt_open = False
-        if leave is not None and box.clickedButton() is leave:
+            if not leaving:
+                self._recorder.hold_source(False)
+        if leaving:
             return True
         if box.clickedButton() is not save:
             return False

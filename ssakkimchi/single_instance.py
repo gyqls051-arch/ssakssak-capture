@@ -69,6 +69,8 @@ def already_running() -> bool:
                 socket.write(b"show")
                 socket.flush()
                 socket.waitForBytesWritten(HANDSHAKE_TIMEOUT_MS)
+                # 켜지는 중인 앱은 조금 뒤에 읽는다. 먼저 끊으면 요청이 사라진다. 읽고 나면 저쪽에서 끊는다.
+                socket.waitForDisconnected(OTHER_START_TIMEOUT_S * 1000)
             finally:
                 socket.disconnectFromServer()
             return True
