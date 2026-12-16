@@ -904,8 +904,12 @@ class SsakKimchiApp:
             where = f"\n지정한 폴더를 쓸 수 없어 다른 곳에 저장됨: {Path(path).parent}"
         if kept is not None:
             where += f"\nGIF가 온전한지 확신할 수 없어 원본 영상도 남겼습니다: {kept}"
+        earlier = self._recorder.earlier_videos
+        if earlier:
+            where += (f"\n녹화 도중 인코더가 바뀌어 영상이 {1 + len(earlier)}개입니다. 앞부분: "
+                      + ", ".join(map(str, earlier)))
         Toast.show_text(f"{label}\n{Path(path).name}{where}",
-                        duration_ms=8000 if kept else 4000 if where else 2600)
+                        duration_ms=8000 if kept or earlier else 4000 if where else 2600)
         reveal_in_explorer(Path(path))
         if self._quit_after_recording:
             self.quit()
@@ -935,11 +939,14 @@ class SsakKimchiApp:
         if kept is not None:
             message += f"\n녹화한 영상은 남겨 두었습니다: {kept}"
             reveal_in_explorer(Path(kept))
+        earlier = self._recorder.earlier_videos
+        if earlier:
+            message += "\n인코더가 바뀌기 전에 녹화한 영상도 남겨 두었습니다: " + ", ".join(map(str, earlier))
         if self._quit_after_recording:
             # 저장하고 종료하기로 했는데 저장하지 못했으므로, 조용히 꺼지지 않고 알린다.
             self._quit_after_recording = False
             message += "\n종료하지 않았습니다"
-        Toast.show_text(message, duration_ms=3200 if kept is None else 8000)
+        Toast.show_text(message, duration_ms=8000 if kept or earlier else 3200)
 
     def start_color_pick(self) -> None:
         if self._update_installing:
