@@ -11,13 +11,15 @@
 - GIF: 일단 MP4로 녹화 → stop 시 별도 QThread에서 2-pass palettegen으로 변환
 
 파일을 지우는 규칙
-- 지울 수 있는 것은 recording_journal에 적힌 중간 파일(palette · gif · part)뿐이다. 이름만 보고 지우지 않는다.
-- 원본 영상은 원본과 GIF가 모두 끝까지 읽히고, GIF가 저장 폴더에 놓인 뒤에만 지운다.
-  조금이라도 다르면 GIF와 원본을 함께 남긴다.
+- 지울 수 있는 것은 recording_journal에 적혀 있고 이름에 그 녹화의 고유 번호가 든 작업 파일뿐이다.
+- 원본 영상은 저장 폴더의 최종 이름으로 놓인 GIF를 다시 끝까지 읽어 본 뒤에만 지운다.
+  조금이라도 다르면 GIF와 원본을 함께 남긴다. 종료를 묻는 창이 떠 있는 동안에도 지우지 않는다.
+- 옮길 때는 어디로 옮기는지 먼저 적는다. 도중에 꺼져도 잃거나 두 벌이 되지 않는다.
 - 있는 파일 위에 덮어쓰지 않는다. 이름이 겹치면 다음 번호를 쓴다.
 """
 from __future__ import annotations
 
+import filecmp
 import itertools
 import os
 import shutil
@@ -28,9 +30,8 @@ import tempfile
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
@@ -203,32 +204,56 @@ def _repack(src: Path, session: Session) -> Optional[Path]:
     return None
 
 
-def _names(kind: str, ext: str, folder: Path):
-    stem = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{kind}"
+def _gif_is_closed(path: Path) -> bool:
+    """GIF가 끝 표시까지 쓰였는지. 잘린 GIF도 오류 없이 풀리는 일이 있어 따로 본다."""
+    try:
+        with path.open("rb") as f:
+            if f.read(4) != b"GIF8":
+                return False
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b";"
+    except OSError:
+        return False
+
+
+def _gif_state(path: Path, seconds: float = 0.0) -> str:
+    """_video_state와 같은 뜻. seconds는 같은 녹화의 원본 길이(모르면 0)."""
+    if not find_ffmpeg():
+        return "partial"
+    if not _recording_is_readable(path):
+        return "damaged"
+    length = _readable_seconds(path) if _gif_is_closed(path) else 0.0
+    return "whole" if length and (not seconds or _same_length(length, seconds)) else "partial"
+
+
+def _names(session: Session, kind: str, ext: str, folder: Path):
+    """녹화를 시작한 시각으로 만든 이름. 겹치면 다음 번호."""
+    stem = f"{session.started:%Y-%m-%d_%H-%M-%S}_{kind}"
     yield folder / f"{stem}.{ext}"
     for counter in itertools.count(1):
         yield folder / f"{stem}_{counter}.{ext}"
 
 
-def _reserve(kind: str, ext: str, folder: Path) -> Path:
-    """빈 파일을 만들어 이름을 차지한다. 이미 있는 파일은 건드리지 않는다."""
-    for path in _names(kind, ext, folder):
-        try:
-            path.open("xb").close()
-            return path
-        except FileExistsError:
-            continue
+def _place(src: Path, kind: str, folder: Path, session: Session, stands_for: Optional[Path] = None) -> Path:
+    """src를 folder의 새 이름으로 옮긴다. 있는 파일을 덮어쓰지 않는다. 실패하면 OSError, src는 그대로.
 
+    stands_for: src가 다른 작업 파일을 다시 묶은 것이면 그 파일. 옮긴 기록을 그 이름으로 남긴다."""
+    key = stands_for or src
 
-def _place(src: Path, kind: str, folder: Path, session: Session) -> Path:
-    """src를 folder의 새 이름으로 옮긴다. 있는 파일을 덮어쓰지 않는다. 실패하면 OSError, src는 그대로."""
     def rename(source: Path) -> Path:
-        for dst in _names(kind, src.suffix[1:], folder):
+        for dst in _names(session, kind, src.suffix[1:], folder):
+            if dst.exists():
+                continue
+            session.moved[key] = (dst, source)
+            journal.save(session)
             try:
                 os.rename(source, dst)  # Windows에서는 dst가 있으면 실패한다 (os.replace는 덮어쓴다)
                 return dst
             except FileExistsError:
                 continue
+            except OSError:
+                del session.moved[key]
+                raise
 
     try:
         return rename(src)
@@ -249,11 +274,22 @@ def _place(src: Path, kind: str, folder: Path, session: Session) -> Path:
     return dst
 
 
+def _already_moved(src: Path, session: Session) -> Optional[Path]:
+    """지난 실행이 src의 사본을 제자리에 놓고, src를 지우기 전에 꺼졌으면 그 위치."""
+    dst, via = session.moved.get(src, (None, None))
+    if dst is None or via.exists() or not dst.is_file():
+        return None  # via가 남아 있으면 이름을 바꾸기 전이다. dst가 있어도 남의 파일이다.
+    if filecmp.cmp(src, dst, shallow=False):
+        return dst
+    return dst if _same_length(_mp4_seconds(dst), _readable_seconds(src)) \
+        and _video_state(dst) == "whole" else None
+
+
 def _discard(path: Path) -> None:
-    """중간 파일이나, 온전한 사본이 확인된 파일만 넘긴다."""
+    """작업 파일이나, 온전한 사본이 확인된 원본만 넘긴다."""
     try:
         path.unlink(missing_ok=True)
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 
@@ -271,59 +307,108 @@ def _is_writable(folder: Path) -> bool:
 
 
 def _workspace() -> Path:
-    return Path(tempfile.gettempdir()) / "ssakkimchi_recording"
+    # 1.0.7 이하가 쓰고 정리하는 ssakkimchi_recording 폴더와 나눈다.
+    return Path(tempfile.gettempdir()) / "ssakkimchi_work"
+
+
+KINDS = {"whole": "record_recovered", "partial": "record_partial", "damaged": "record_damaged"}
 
 
 def recover_sessions(sessions: list[Session]) -> list[tuple[Path, str]]:
-    """지난 실행이 남긴 영상을 저장 폴더에 두고 (위치, 상태)를 돌려준다. 옮기지 못하면 다음에 다시 한다."""
-    kinds = {"whole": "record_recovered", "partial": "record_partial", "damaged": "record_damaged"}
+    """지난 실행이 남긴 영상을 저장 폴더에 두고 (위치, 상태)를 돌려준다.
+
+    옮기지 못한 영상은 있던 자리에 두고 상태를 left로 알린다. 다음에 다시 한다."""
     recovered: list[tuple[Path, str]] = []
     for session in sessions:
-        for temp in session.temps:
-            _discard(temp)
-        waiting = []
-        for src in session.files:
-            try:
-                if not src.exists():
-                    if not src.parent.exists():
-                        waiting.append(src)  # 뽑아 둔 드라이브일 수 있다
-                    continue
-                if src.stat().st_size == 0:
-                    _discard(src)  # 녹화를 시작하며 만든 빈 파일
-                    continue
-                state = "whole" if src.suffix == ".gif" else _video_state(src)
-                folder = captures_dir()
-                repacked = _repack(src, session) if state == "partial" else None
-                if repacked is not None:
-                    # 새 파일이 제자리에 놓인 뒤에만 조각 파일을 지운다.
-                    placed = _place(repacked, kinds["whole"], folder, session)
-                    _discard(src)
-                    recovered.append((placed, "whole"))
-                    continue
-                if src.parent == _workspace() or TEMP_PREFIX in src.name:
-                    src = _place(src, kinds[state], folder, session)
-                recovered.append((src, state))
-            except OSError:
-                log.exception("recovering %s failed", src)
-                waiting.append(src)
-        if waiting:
-            session.files, session.temps = waiting, []
-            journal.save(session)
-        else:
-            journal.drop(session)
+        try:
+            recovered += _recover(session)
+        except Exception:
+            log.exception("recovering %s failed", session.id)
+            recovered += [(p, "left") for p in session.files if p.is_file()]
     return recovered
 
 
+def _recover(session: Session) -> list[tuple[Path, str]]:
+    found: list[tuple[Path, str]] = []
+    waiting: list[Path] = []
+    # 같은 녹화의 원본이 온전하면 그 길이로 GIF가 잘렸는지도 알 수 있다.
+    seconds = max((_mp4_seconds(p) for p in session.files if p.suffix == ".mp4" and p.is_file()), default=0.0)
+
+    def state_of(path: Path) -> str:
+        return _gif_state(path, seconds) if path.suffix == ".gif" else _video_state(path)
+
+    def settle(src: Path) -> None:
+        before, _via = session.moved.get(src, (None, None))
+        if not src.exists():
+            if before is not None and before.is_file():
+                found.append((before, state_of(before)))  # 옮긴 뒤 알리기 전에 꺼졌다
+            elif not src.parent.exists():
+                waiting.append(src)  # 뽑아 둔 드라이브일 수 있다
+            return
+        if src.stat().st_size == 0:
+            _discard(src)  # 녹화를 시작하며 만든 빈 파일
+            return
+        placed = _already_moved(src, session)
+        if placed is not None:
+            state = state_of(placed)
+        else:
+            state, folder = state_of(src), captures_dir()
+            repacked = _repack(src, session) if state == "partial" and src.suffix == ".mp4" else None
+            if repacked is not None:
+                placed, state = _place(repacked, KINDS["whole"], folder, session, stands_for=src), "whole"
+            else:
+                placed = _place(src, KINDS[state], folder, session)
+        found.append((placed, state))
+        _discard(src)  # 새 파일이 제자리에 놓인 뒤다
+        if src.exists():
+            waiting.append(src)  # 지우지 못했다. 옮긴 기록이 있으니 다음에 지우기만 한다
+
+    for src in session.files:
+        try:
+            settle(src)
+        except OSError:
+            log.exception("recovering %s failed", src)
+            waiting.append(src)
+            found.append((src, "left"))
+
+    for temp in session.temps:
+        if temp in session.files:
+            continue
+        # 다 만든 GIF이거나 원본이 보이지 않으면, 중간 파일이라도 버리지 않는다.
+        if temp.suffix == ".gif" and temp.is_file():
+            state = _gif_state(temp, seconds)
+            if (state == "whole" and seconds) or (state != "damaged" and not found):
+                try:
+                    found.append((_place(temp, KINDS[state], captures_dir(), session), state))
+                except OSError:
+                    waiting.append(temp)
+                    found.append((temp, "left"))
+                continue
+        _discard(temp)
+
+    if waiting:
+        session.files = waiting
+        session.temps = [p for p in session.temps if p not in waiting and p.exists()]
+        journal.save(session)
+    else:
+        journal.drop(session)
+    return found
+
+
 class _GifConvertWorker(QThread):
-    done = Signal(object, bool)  # (만든 GIF, 원본까지 온전하다고 확인했는지)
+    done = Signal(object, bool)  # (저장 폴더에 놓은 GIF, 원본을 지워도 된다고 확인했는지)
     failed = Signal(str)
 
-    def __init__(self, ffmpeg: str, src_mp4: Path, palette_png: Path, gif: Path) -> None:
+    def __init__(self, ffmpeg: str, src_mp4: Path, palette_png: Path, gif: Path,
+                 place: Callable[[Path], Path]) -> None:
         super().__init__()
         self._ffmpeg = ffmpeg
         self._src = src_mp4
         self._palette = palette_png
         self._gif = gif
+        self._place = place
+        self._placed: Optional[Path] = None  # 저장 폴더에 놓은 GIF
+        self._seconds = 0.0
         self._current_proc: Optional[subprocess.Popen] = None
         self._cancelled = False
         self._limit_s = 600.0
@@ -365,20 +450,13 @@ class _GifConvertWorker(QThread):
 
     def _opens_to_the_end(self, gif: Path, seconds: float) -> bool:
         """GIF가 끝 표시까지 쓰였고, 만든 길이만큼 오류 없이 풀리는지."""
-        try:
-            with gif.open("rb") as f:
-                if f.read(4) != b"GIF8":
-                    return False
-                f.seek(-1, os.SEEK_END)
-                if f.read(1) != b";":
-                    return False
-        except OSError:
+        if not _gif_is_closed(gif):
             return False
         rc, decoded = self._run_ffmpeg(["-xerror", "-i", str(gif), "-f", "null", "-"])
         return rc == 0 and _same_length(decoded, seconds)
 
     def run(self) -> None:
-        """원본은 여기서 지우지 않는다. done을 받은 쪽이 결과를 옮긴 뒤 정리한다."""
+        """원본은 여기서 지우지 않는다. done을 받은 쪽이 정리한다."""
         error, whole = "", False
         try:
             error, whole = self._convert()
@@ -388,12 +466,31 @@ class _GifConvertWorker(QThread):
         _discard(self._palette)
         if self._cancelled or error:
             _discard(self._gif)
-        if self._cancelled:
+            if not self._cancelled:
+                self.failed.emit(error)
             return
-        if error:
-            self.failed.emit(error)
-        else:
-            self.done.emit(self._gif, whole)
+        final, sure = self._gif, False
+        try:
+            final = self._place(self._gif)
+            # 옮기다 망가졌을 수 있으므로 최종 이름의 파일을 다시 읽어 본다.
+            sure = whole and final != self._gif and self._opens_to_the_end(final, self._seconds)
+        except Exception:
+            log.exception("checking the saved gif failed")
+        if whole and final != self._gif:
+            self._placed = final
+        if self._cancelled:
+            self.take_back()
+            return
+        self.done.emit(final, sure)
+
+    def take_back(self) -> None:
+        """변환이 끝나는 순간에 취소됐다. 원본이 그대로 있으면 방금 만든 GIF를 거둔다."""
+        gif, self._placed = self._placed, None
+        try:
+            if gif is not None and self._src.stat().st_size:
+                _discard(gif)
+        except OSError:
+            pass  # 원본이 보이지 않으면 GIF를 남긴다
 
     def _convert(self) -> tuple[str, bool]:
         """(실패 이유 또는 빈 문자열, 원본이 온전한지)"""
@@ -418,6 +515,7 @@ class _GifConvertWorker(QThread):
             return "GIF 인코딩 실패", False
         if not self._opens_to_the_end(self._gif, seconds):
             return "만든 GIF가 끝까지 열리지 않음", False
+        self._seconds = seconds
         return "", _same_length(expected, seconds)
 
 
@@ -451,6 +549,9 @@ class RecordingController(QObject):
         self._session = Session()
         self._final_dir: Optional[Path] = None
         self._gif_worker: Optional[_GifConvertWorker] = None
+        self._hold = False          # 종료를 묻는 중: 원본을 지우지 않는다
+        self._held: Optional[tuple[Path, bool]] = None  # 그동안 끝난 변환의 결과
+        self._cancelled = False
         self._elapsed = 0
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -459,12 +560,19 @@ class RecordingController(QObject):
 
     def recover_leftovers(self) -> None:
         """앱 시작 시 한 번. 목록은 지금 읽고, 확인과 이동은 뒤에서 한다."""
-        sessions = journal.load()
-        if not sessions:
+        sessions, strays = [], []
+        try:
+            # 새 녹화를 시작하기 전에 봐야 지금 녹화 중인 파일과 섞이지 않는다.
+            sessions = journal.load()
+            strays = journal.unrecorded(sessions, list(dict.fromkeys((captures_dir(), _workspace()))))
+        except Exception:
+            log.exception("looking for unfinished recordings failed")
+        if not sessions and not strays:
             return
 
         def _run() -> None:
-            found = recover_sessions(sessions)
+            # 기록에 없는 원본은 옮기거나 지우지 않고 위치만 알린다.
+            found = recover_sessions(sessions) + [(p, "left") for p in strays]
             if found:
                 self.recovered.emit(found)
 
@@ -520,15 +628,21 @@ class RecordingController(QObject):
     def _open_session(self, mode: str, work_dir: Path, final_dir: Path) -> None:
         """이번 녹화가 쓸 파일을 정하고, 도중에 꺼져도 다음 실행이 찾을 수 있게 적어 둔다."""
         self._mode, self._final_dir = mode, final_dir
+        self._cancelled, self._held = False, None
         self._session = Session()
-        kind = f"{TEMP_PREFIX}{self._session.id}" if mode == "gif" else "record"
-        self._mp4_path = _reserve(kind, "mp4", work_dir)
+        self._mp4_path = self._session.path(work_dir, "mp4")
         self._session.files = [self._mp4_path]
         journal.save(self._session)
+        try:
+            self._mp4_path.open("xb").close()
+        except OSError:
+            self._close_session()
+            raise
 
     def _close_session(self, *left: Path) -> None:
-        """결과를 사용자에게 넘겼다. 저장 폴더로 옮기지 못한 파일(left)은 다음 실행 때 다시 옮긴다."""
-        waiting = [p for p in left if p.parent != self._final_dir or TEMP_PREFIX in p.name]
+        """결과를 사용자에게 넘겼다. 최종 이름으로 옮기지 못한 파일(left)은 다음 실행 때 다시 옮긴다."""
+        waiting = [p for p in dict.fromkeys((*left, *self._session.files))
+                   if self._session.owns(p) and p.exists()]
         if waiting:
             self._session.files, self._session.temps = waiting, []
             journal.save(self._session)
@@ -642,6 +756,8 @@ class RecordingController(QObject):
     def _on_async_stop_complete(self, ok: bool) -> None:
         self._proc = None
         self._stopping = False
+        if self._cancelled:
+            return  # 종료하는 중이다. 영상은 다음 실행 때 찾는다
         if not ok:
             self._fail("녹화를 끝까지 저장하지 못했습니다 · 영상이 열리지 않을 수 있습니다")
             return
@@ -652,6 +768,7 @@ class RecordingController(QObject):
 
         남은 영상은 다음 실행 때 recover_leftovers()가 저장 폴더에 두고 알린다."""
         proc, self._proc = self._proc, None
+        self._cancelled, self._held = True, None
         self._tick.stop()
         if proc is not None and not self._stopping:
             try:
@@ -671,18 +788,24 @@ class RecordingController(QObject):
         worker, self._gif_worker = self._gif_worker, None
         if worker is not None:
             worker.cancel()  # ffmpeg를 끝내므로 곧 돌아온다
-            release(worker, WORKER_STOP_MS)
+            if release(worker, WORKER_STOP_MS):
+                worker.take_back()  # 다 됐다는 신호가 아직 오지 않았거나 보류 중이었다
+
+    def hold_source(self, hold: bool) -> None:
+        """종료를 묻는 동안 변환이 끝나도 원본을 지우지 않는다. 풀면 미뤄 둔 마무리를 한다."""
+        self._hold = hold
+        held = self._held
+        if not hold and held is not None:
+            self._held = None
+            self._on_gif_done(*held)
 
     def _move_to_final(self, src: Path) -> Path:
         """저장 폴더의 최종 이름으로 옮긴다. 옮기지 못하면 있는 자리에 두고 그 위치를 돌려준다."""
-        for folder in dict.fromkeys((self._final_dir or src.parent, src.parent)):
-            if src.parent == folder and TEMP_PREFIX not in src.name:
-                return src
-            try:
-                return _place(src, "record", folder, self._session)
-            except OSError:
-                log.exception("moving the recording to %s failed", folder)
-        return src
+        try:
+            return _place(src, "record", self._final_dir or src.parent, self._session)
+        except OSError:
+            log.exception("moving %s to the captures folder failed", src)
+            return src
 
     def _fail(self, message: str) -> None:
         """실패를 알린다. 녹화한 영상이 있으면 저장 폴더에 남기고 위치를 함께 보낸다."""
@@ -709,8 +832,8 @@ class RecordingController(QObject):
                 self._fail("GIF 변환 ffmpeg 없음")
                 return
             folder = self._mp4_path.parent
-            worker = _GifConvertWorker(ffmpeg, self._mp4_path, self._session.temp(folder, "palette.png"),
-                                       self._session.temp(folder, "gif"))
+            worker = _GifConvertWorker(ffmpeg, self._mp4_path, self._session.temp(folder, "colors.png"),
+                                       self._session.temp(folder, "gif"), self._move_to_final)
             worker.done.connect(self._on_gif_done)
             worker.failed.connect(self._on_gif_failed)
             self._gif_worker = worker
@@ -725,21 +848,24 @@ class RecordingController(QObject):
         worker, self._gif_worker = self._gif_worker, None
         release(worker, WORKER_STOP_MS)
 
-    def _on_gif_done(self, gif, whole: bool) -> None:
-        self._release_worker()
-        if self._mp4_path is None:
+    def _on_gif_done(self, gif, sure: bool) -> None:
+        if self._gif_worker is None or self._mp4_path is None:
+            return  # 신호가 오는 사이에 취소됐다. 원본은 그대로 둔다
+        if self._hold:
+            self._held = (gif, sure)
             return
+        self._release_worker()
         source, kept = self._mp4_path, None
-        final = self._move_to_final(Path(gif))
-        # 원본과 GIF를 모두 확인했고 GIF가 저장 폴더에 있을 때만 원본을 정리한다.
-        if whole and final.parent == self._final_dir and final.is_file() and final.stat().st_size:
+        if sure and gif.is_file() and gif.stat().st_size:
             _discard(source)
         else:
-            log.warning("keeping the source video: whole=%s, gif=%s", whole, final)
+            log.warning("keeping the source video: gif=%s", gif)
             kept = self._move_to_final(source)
-        self._close_session(*filter(None, [final, kept]))
-        self.finished.emit(final, "gif", kept)
+        self._close_session(*filter(None, [gif, kept]))
+        self.finished.emit(gif, "gif", kept)
 
     def _on_gif_failed(self, message: str) -> None:
+        if self._gif_worker is None:
+            return
         self._release_worker()
         self._fail(f"GIF로 바꾸지 못했습니다 ({message})")

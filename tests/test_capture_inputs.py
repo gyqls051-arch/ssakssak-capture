@@ -190,4 +190,4 @@ def test_stop_saves_a_playable_file(monkeypatch, tmp_path, qapp, mode):
     assert recording._recording_is_readable(path)
     assert not item.is_active()
     assert [p.name for p in path.parent.iterdir()] == [path.name]
-    assert list((tmp_path / "ssakkimchi_recording").iterdir()) == []
+    assert list(recording._workspace().iterdir()) == []

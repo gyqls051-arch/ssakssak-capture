@@ -222,8 +222,9 @@ def test_4_failed_repack_keeps_the_original(recorder, monkeypatch, tmp_path):
         return real(*args[:-1], "-t", "1", args[-1]) if "copy" in args else real(*args)
 
     monkeypatch.setattr(recording, "_run_check", short)
-    assert recording.recover_sessions(journal.load()) == [(source, "partial")]
-    assert source.read_bytes() == before and list(recorder.captures.iterdir()) == [source]
+    assert recording.recover_sessions(journal.load()) [0][1] == "partial"
+    left, = recorder.captures.iterdir()
+    assert left.read_bytes() == before
 
 
 # --- 5. 두 앱이 동시에 켜짐 ---
@@ -496,8 +497,10 @@ def test_9_waiting_for_a_conversion_can_be_given_up(launch, monkeypatch):  # noq
 
         is_saving = is_converting = is_active
 
-        def stop(self):
+        def stop(self, *_a):
             pass
+
+        hold_source = stop
 
         def cancel(self):
             Converting.cancelled += 1
