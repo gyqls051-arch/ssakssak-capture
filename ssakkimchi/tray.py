@@ -15,6 +15,7 @@ class TrayController:
         on_quit: Callable[[], None],
         on_record: Callable[[], None] | None = None,
         on_gif: Callable[[], None] | None = None,
+        on_update_settings: Callable[[], None] | None = None,
     ) -> None:
         self._tray = QSystemTrayIcon()
         self._tray.setIcon(app_icon(64))
@@ -47,6 +48,11 @@ class TrayController:
             menu.addAction(gif)
 
         menu.addSeparator()
+
+        if on_update_settings is not None:
+            update = QAction("업데이트 설정…", menu)
+            update.triggered.connect(on_update_settings)
+            menu.addAction(update)
 
         quit_action = QAction("싹싹김치 캡처 종료", menu)
         quit_action.triggered.connect(on_quit)

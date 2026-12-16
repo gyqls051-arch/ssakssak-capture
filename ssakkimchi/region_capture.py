@@ -28,7 +28,7 @@ class RegionCaptureOverlay(QWidget):
     """
 
     captured = Signal(QImage)
-    region_selected = Signal(QRect, float)
+    region_selected = Signal(QRect, object)  # (논리 좌표 영역, 그 영역이 있는 QScreen)
     cancelled = Signal()
 
     def __init__(self) -> None:
@@ -127,7 +127,7 @@ class RegionCaptureOverlay(QWidget):
                 rect.width(),
                 rect.height(),
             )
-            self.region_selected.emit(global_rect, self._dpr)
+            self.region_selected.emit(global_rect, self._screen)
             if frozen is not None:
                 image = self._crop_frozen(frozen, rect)
             else:

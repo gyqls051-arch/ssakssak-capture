@@ -34,12 +34,23 @@ def _pynput_key_to_name(key) -> Optional[str]:
     return None
 
 
+def split_combo(combo: str) -> list:
+    """'+' 로 나눈다. 빈 자리는 + 키 자체다: 'Ctrl++' → ['Ctrl', '+']."""
+    parts, start = [], 0
+    for i, ch in enumerate(combo):
+        if ch == "+" and i != start:
+            parts.append(combo[start:i].strip())
+            start = i + 1
+    if start < len(combo):
+        parts.append(combo[start:].strip())
+    return [p for p in parts if p]
+
+
 def _parse_combo_to_keyset(combo: str) -> frozenset:
     """'<ctrl>+<shift>+1' or 'Alt+1' → frozenset({'ctrl','shift','1'})."""
-    parts = [p.strip() for p in combo.split("+") if p.strip()]
     keys = set()
-    for p in parts:
-        if p.startswith("<") and p.endswith(">"):
+    for p in split_combo(combo):
+        if len(p) > 2 and p.startswith("<") and p.endswith(">"):
             p = p[1:-1]
         keys.add(p.lower())
     return frozenset(keys)
@@ -114,68 +125,92 @@ class HotkeyTester(QObject):
             self._listener = None
 
 
-_MODIFIERS = {"ctrl", "shift", "alt", "meta", "cmd"}
+# 아래 이름은 모두 pynput의 Key 이름이다. 다른 이름으로 저장하면 등록되지 않는다.
+_MODIFIERS = {"ctrl", "shift", "alt", "cmd"}
 _NAMED_KEYS = {
-    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8",
-    "f9", "f10", "f11", "f12",
-    "esc", "tab", "space", "enter", "return", "backspace",
+    *(f"f{n}" for n in range(1, 25)),
+    "esc", "tab", "space", "enter", "backspace",
     "delete", "up", "down", "left", "right",
-    "home", "end", "pageup", "pagedown", "insert",
-    "print_screen", "scroll_lock", "pause",
+    "home", "end", "page_up", "page_down", "insert",
+    "print_screen", "scroll_lock", "pause", "caps_lock", "num_lock", "menu",
 }
 
 _QT_TO_PYNPUT_ALIAS = {
     "print": "print_screen",
     "sysreq": "print_screen",
     "scrolllock": "scroll_lock",
-    "pgup": "pageup",
-    "pgdown": "pagedown",
+    "capslock": "caps_lock",
+    "numlock": "num_lock",
+    "pgup": "page_up",
+    "pgdown": "page_down",
+    "ins": "insert",
+    "del": "delete",
     "return": "enter",
+    "meta": "cmd",
+    # v1.0.7까지 저장하던 이름 (pynput이 모르는 값)
+    "pageup": "page_up",
+    "pagedown": "page_down",
 }
 
 _PYNPUT_TO_QT_ALIAS = {
     "print_screen": "Print",
     "scroll_lock": "ScrollLock",
-    "pageup": "PgUp",
-    "pagedown": "PgDown",
+    "caps_lock": "CapsLock",
+    "num_lock": "NumLock",
+    "page_up": "PgUp",
+    "page_down": "PgDown",
+    "insert": "Ins",
+    "delete": "Del",
+    "cmd": "Meta",
 }
 
 
 def qt_to_pynput(seq_str: str) -> str:
-    if not seq_str:
-        return ""
-    parts = [p.strip() for p in seq_str.split("+") if p.strip()]
     out = []
-    for p in parts:
+    for p in split_combo(seq_str or ""):
         low = p.lower()
+        if len(low) > 2 and low.startswith("<") and low.endswith(">"):
+            low = low[1:-1]
+        if low == "backtab":  # Qt는 Shift+Tab을 Backtab으로 적는다
+            out += [k for k in ("<shift>", "<tab>") if k not in out]
+            continue
         low = _QT_TO_PYNPUT_ALIAS.get(low, low)
-        if low in _MODIFIERS or low in _NAMED_KEYS:
-            out.append(f"<{low}>")
-        else:
-            out.append(low)
+        out.append(f"<{low}>" if low in _MODIFIERS or low in _NAMED_KEYS else low)
     return "+".join(out)
 
 
+def normalize_combo(combo: str) -> str:
+    """예전 버전이 저장한 이름을 지금 이름으로 바꾼다. 올바른 값은 그대로 둔다."""
+    return qt_to_pynput(combo)
+
+
 def pynput_to_qt(combo: str) -> str:
-    if not combo:
-        return ""
-    parts = [p.strip() for p in combo.split("+") if p.strip()]
     out = []
-    for p in parts:
-        clean = p
-        if clean.startswith("<") and clean.endswith(">"):
+    for clean in split_combo(combo or ""):
+        if len(clean) > 2 and clean.startswith("<") and clean.endswith(">"):
             clean = clean[1:-1]
-        if clean in _MODIFIERS:
-            out.append(clean.capitalize())
-        elif clean in _PYNPUT_TO_QT_ALIAS:
+        if clean in _PYNPUT_TO_QT_ALIAS:
             out.append(_PYNPUT_TO_QT_ALIAS[clean])
-        elif clean in _NAMED_KEYS:
-            out.append(clean.upper() if clean.startswith("f") and clean[1:].isdigit() else clean.capitalize())
+        elif clean in _MODIFIERS or clean in _NAMED_KEYS:
+            out.append(clean.capitalize())
         elif len(clean) == 1 and clean.isalpha():
             out.append(clean.upper())
         else:
             out.append(clean)
     return "+".join(out)
+
+
+def is_registrable(combo: str) -> bool:
+    """전역 단축키로 등록할 수 있는 조합인지. 조합키만 있는 값은 안 된다."""
+    if not (_parse_combo_to_keyset(combo) - _MODIFIERS):
+        return False
+    if _pkb is None:
+        return True
+    try:
+        _pkb.HotKey.parse(combo)
+        return True
+    except Exception:
+        return False
 
 
 class HotkeyManager(QObject):
@@ -184,12 +219,14 @@ class HotkeyManager(QObject):
     def __init__(self) -> None:
         super().__init__()
         self._listener: Optional[object] = None
+        self.rejected: list = []  # 마지막 start()에서 등록하지 못한 동작
 
     def start(self, bindings: Dict[str, str]) -> bool:
         """전역 핫키 등록. 하나라도 등록되면 True.
 
         잘못된 조합 문자열 1개 때문에 전체가 죽지 않도록, 조합별로
-        parse 검증해서 나쁜 것만 건너뛴다. 실패는 로그에 남긴다."""
+        검증해서 나쁜 것만 건너뛴다. 건너뛴 동작은 rejected에 남긴다."""
+        self.rejected = []
         if _pkb is None:
             log.error("pynput unavailable — global hotkeys disabled")
             return False
@@ -198,10 +235,9 @@ class HotkeyManager(QObject):
             combo = (combo or "").strip()
             if not combo:
                 continue
-            try:
-                _pkb.HotKey.parse(combo)
-            except Exception as exc:
-                log.warning("invalid hotkey %r for %s: %s — skipped", combo, action, exc)
+            if not is_registrable(combo):
+                log.warning("invalid hotkey %r for %s — skipped", combo, action)
+                self.rejected.append(action)
                 continue
             mapping[combo] = self._make_emitter(action)
         if not mapping:

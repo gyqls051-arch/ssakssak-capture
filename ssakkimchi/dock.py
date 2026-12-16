@@ -215,6 +215,8 @@ class Dock(QWidget):
     prtsc_takeover_requested = Signal()
     prtsc_release_requested = Signal()
     about_requested = Signal()
+    update_settings_requested = Signal()
+    state_changed = Signal()
 
     ITEMS: List[DockItem] = [
         DockItem("full", "full", "전체 캡처", "화면 전체를 한 번에 클립보드로", color="#6366F1"),
@@ -254,6 +256,7 @@ class Dock(QWidget):
         self._buttons: dict[str, IconButton] = {}
         self._mode = self.MODE_PINNED
         self._edge = "right"
+        self._placed = False  # 위치가 정해지기 전에는 변의 가운데에 둔다
         self._auto_tuck_paused = False
 
         self._snap_anim = QPropertyAnimation(self, b"pos", self)
@@ -355,6 +358,8 @@ class Dock(QWidget):
         self._update_tuck_button()
 
         column.addStretch(1)
+        # 도크가 보이는 중에 방향을 바꾸면 새 내용이 아직 숨은 상태라 크기가 0으로 계산된다.
+        self._root.show()
         self._apply_orientation_constraints()
         self.adjustSize()
 
@@ -445,15 +450,81 @@ class Dock(QWidget):
         if paused:
             self._leave_timer.stop()
 
+    def state(self) -> dict:
+        """다음 실행에 되살릴 상태: 변, 변 위의 위치(0~1), 모니터, 숨김 여부."""
+        out = {"edge": self._edge, "offset": 0.5, "tucked": self._mode != self.MODE_PINNED}
+        screen = self._current_screen()
+        if screen is None:
+            return out
+        avail, geom = screen.availableGeometry(), screen.geometry()
+        # 끌어다 놓은 뒤 움직이는 중이어도 도착할 자리를 저장한다.
+        pos = self._pinned_pos()
+        if self.orientation() == "vertical":
+            room, value = avail.height() - self.height(), pos.y() - avail.y()
+        else:
+            room, value = avail.width() - self.width(), pos.x() - avail.x()
+        if room > 0:
+            out["offset"] = round(max(0.0, min(1.0, value / room)), 4)
+        out["screen"] = {"name": screen.name(), "x": geom.x(), "y": geom.y()}
+        return out
+
+    def restore_state(self, state: dict) -> None:
+        """저장된 상태로 되돌린다. 그 모니터가 없으면 주 모니터의 같은 변에 놓는다."""
+        edge = state.get("edge")
+        if edge not in ("left", "right", "top", "bottom"):
+            return
+        saved = state.get("screen") or {}
+        same_name = [s for s in QGuiApplication.screens() if s.name() == saved.get("name")]
+        exact = [s for s in same_name
+                 if (s.geometry().x(), s.geometry().y()) == (saved.get("x"), saved.get("y"))]
+        screen = (exact or same_name or [QGuiApplication.primaryScreen()])[0]
+        turned = (edge in ("top", "bottom")) != (self.orientation() == "horizontal")
+        self._edge = edge
+        if turned:
+            self._build_ui()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            offset = state.get("offset", 0.5)
+            x = avail.x() + int(round((avail.width() - self.width()) * offset))
+            y = avail.y() + int(round((avail.height() - self.height()) * offset))
+            if edge == "left":
+                x = avail.x()
+            elif edge == "right":
+                x = avail.x() + avail.width() - self.width()
+            elif edge == "top":
+                y = avail.y()
+            else:
+                y = avail.y() + avail.height() - self.height()
+            # 해상도가 작아져 도크가 화면보다 크면 시작 모서리를 맞춘다.
+            self.move(max(avail.x(), x), max(avail.y(), y))
+            self._placed = True
+            self.move(self._pinned_pos())
+        if state.get("tucked"):
+            self._mode = self.MODE_TUCKED
+        self._update_tuck_button()
+
+    def is_shown(self) -> bool:
+        return self.isVisible() or self._strip.isVisible()
+
+    def hide_all(self) -> None:
+        """도크와 숨김 손잡이를 함께 숨긴다 (캡처 직전 · 도크 닫기)."""
+        self._strip.hide_immediate()
+        self.hide()
+
     def show_anchored(self) -> None:
         if self._mode == self.MODE_TUCKED:
             self._show_strip_at_current_screen()
             return
         target = self._pinned_pos()
+        self._placed = True
         self.move(target)
+        self._fade_anim.stop()
         self.setWindowOpacity(1.0)
         self.show()
         self.raise_()
+        if self._mode == self.MODE_PEEKED:
+            # 캡처하느라 숨으면서 멈춘 커서 감시를 다시 켜야 도크가 다시 숨는다.
+            self._cursor_timer.start()
 
     def anchor_to_screen_edge(self) -> None:
         self.move(self._pinned_pos())
@@ -463,6 +534,7 @@ class Dock(QWidget):
             self._enter_tucked(animated=True)
         else:
             self._enter_pinned(animated=True)
+        self.state_changed.emit()
 
     def peek(self) -> None:
         if self._mode == self.MODE_TUCKED:
@@ -506,12 +578,12 @@ class Dock(QWidget):
         return QPoint(x, y)
 
     def _clamp_y(self, avail, center: bool) -> int:
-        if center or self.y() == 0:
+        if center or not self._placed:
             return avail.y() + (avail.height() - self.height()) // 2
         return max(avail.y() + 8, min(self.y(), avail.y() + avail.height() - self.height() - 8))
 
     def _clamp_x(self, avail, center: bool) -> int:
-        if center or self.x() == 0:
+        if center or not self._placed:
             return avail.x() + (avail.width() - self.width()) // 2
         return max(avail.x() + 8, min(self.x(), avail.x() + avail.width() - self.width() - 8))
 
@@ -568,6 +640,8 @@ class Dock(QWidget):
             self._snap_anim.setStartValue(self.pos())
             self._snap_anim.setEndValue(target)
             self._snap_anim.start()
+        self._update_tuck_button()
+        self.state_changed.emit()
 
     def edge(self) -> str:
         return self._edge
@@ -589,6 +663,7 @@ class Dock(QWidget):
         self.show()
         self.raise_()
         self._update_tuck_button()
+        self.state_changed.emit()
 
     def _enter_pinned(self, animated: bool) -> None:
         previous = self._mode
@@ -801,6 +876,9 @@ class Dock(QWidget):
 
         menu.addSeparator()
 
+        act_update = menu.addAction("업데이트 설정…")
+        act_update.triggered.connect(self.update_settings_requested.emit)
+
         act_about = menu.addAction("정보 / 진단…")
         act_about.triggered.connect(self.about_requested.emit)
 
@@ -810,7 +888,11 @@ class Dock(QWidget):
         menu.exec(global_pos)
 
     def _open_captures_dir(self) -> None:
-        path = get_captures_dir()
+        try:
+            path = get_captures_dir()
+        except OSError:
+            Toast.show_text("저장 폴더를 만들 수 없습니다", duration_ms=2400)
+            return
         try:
             os.startfile(str(path))
         except Exception:
@@ -820,7 +902,10 @@ class Dock(QWidget):
                 Toast.show_text("폴더를 열 수 없어", duration_ms=1500)
 
     def _change_captures_dir(self) -> None:
-        current = str(get_captures_dir())
+        try:
+            current = str(get_captures_dir())
+        except OSError:
+            current = ""
         chosen = QFileDialog.getExistingDirectory(
             self,
             "캡처 저장 폴더 선택",
@@ -829,7 +914,11 @@ class Dock(QWidget):
         )
         if not chosen:
             return
-        ok = set_captures_dir(chosen)
+        try:
+            ok = set_captures_dir(chosen)
+        except OSError:
+            Toast.show_text("저장 경로를 저장하지 못했습니다", duration_ms=2400)
+            return
         if ok:
             Toast.show_text(f"저장 경로 변경됨\n{chosen}", duration_ms=2000)
         else:

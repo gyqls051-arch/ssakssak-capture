@@ -149,7 +149,8 @@ class CapturePreview(QWidget):
         self._meta.setWordWrap(False)
         inner.addWidget(self._meta)
 
-    def show_capture(self, image: QImage, file_path: Optional[Path], label: str = "캡처됨") -> None:
+    def show_capture(self, image: QImage, file_path: Optional[Path], label: str = "캡처됨",
+                     saved_elsewhere: bool = False) -> None:
         self._file_path = file_path
         self._title.setText(label)
 
@@ -163,11 +164,14 @@ class CapturePreview(QWidget):
         self._image_label.setFixedSize(pix.size())
 
         if file_path is not None:
-            self._meta.setText(f"📁 {file_path.name}")
+            text = f"📁 {file_path.name}"
+            if saved_elsewhere:
+                text = f"지정한 폴더를 쓸 수 없어 기본 폴더에 저장됨\n{file_path.parent}\n{text}"
+            self._meta.setText(text)
             self._open_btn.setEnabled(True)
             self._open_btn.show()
         else:
-            self._meta.setText("📋 클립보드에 복사됨")
+            self._meta.setText("파일 저장 실패 · 저장 폴더와 남은 용량을 확인해 주세요\n📋 클립보드에는 복사됨")
             self._open_btn.hide()
 
         self.adjustSize()

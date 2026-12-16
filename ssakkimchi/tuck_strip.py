@@ -90,7 +90,9 @@ class TuckStripWindow(QWidget):
         self.hide()
 
     def _after_fade(self) -> None:
-        self.hide()
+        # 사라지는 도중에 다시 보이면, 남은 연결이 새로 나타난 손잡이를 숨기지 않게 한다.
+        if self._fade.endValue() == 0.0:
+            self.hide()
 
     def enterEvent(self, event) -> None:
         self.hover_enter.emit()

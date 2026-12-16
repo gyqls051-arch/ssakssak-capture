@@ -4,6 +4,8 @@ import urllib.response
 from email.message import Message
 
 import pytest
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from ssakkimchi import exit_ad
@@ -19,7 +21,13 @@ def banner(monkeypatch):
     return lambda **values: monkeypatch.setattr(exit_ad, "_remote_banner", {**LIVE, **values})
 
 
-def test_ownership_text_from_live_promo_is_not_shown(banner):
+@pytest.fixture
+def no_image(monkeypatch, tmp_path):
+    """이미지 파일을 읽지 못할 때의 글 배너."""
+    monkeypatch.setattr(exit_ad, "_asset_dir", lambda: tmp_path)
+
+
+def test_ownership_text_from_live_promo_is_not_shown(banner, no_image):
     banner()
     dialog = exit_ad.ExitAdDialog()
     texts = [label.text() for label in dialog.findChildren(QLabel)]
@@ -36,20 +44,55 @@ def test_ownership_text_falls_back_in_every_field(banner, key, text):
     assert exit_ad._cfg(key, "기본") == "기본"
 
 
-@pytest.mark.parametrize("url", ["http://www.offcut.dev/", "https://offcut.dev.evil.com/", "https://offcut.app",
-                                 "https://user@offcut.dev/", "https://offcut.dev:8443/", "javascript:alert(1)",
-                                 "https://offcut.dev/ x", "https://offcut.dev:bad/", "https://evil.com\\@offcut.dev/", 3])
-def test_bad_remote_link_uses_builtin_link(banner, monkeypatch, url):
+@pytest.mark.parametrize("url", ["https://offcut.dev/other", "https://offcut.dev.evil.com/", "javascript:alert(1)", "", 3])
+def test_only_the_builtin_link_is_opened(banner, monkeypatch, url):
     banner(url=url)
     opened = []
     monkeypatch.setattr(exit_ad.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
-    exit_ad.ExitAdDialog()._open_link()
-    assert opened == [exit_ad.BANNER_URL]
+    dialog = exit_ad.ExitAdDialog()
+    QTest.mouseClick(dialog.findChild(QLabel, "AdImage"), Qt.LeftButton)
+    dialog = exit_ad.ExitAdDialog()
+    next(b for b in dialog.findChildren(QPushButton) if b.text() != "닫기").click()
+    assert opened == ["https://www.offcut.dev/"] * 2
 
 
-def test_good_link_is_kept(banner):
-    banner(url="https://offcut.dev/studio?from=capture")
-    assert exit_ad._cfg("url", exit_ad.BANNER_URL) == "https://offcut.dev/studio?from=capture"
+def test_bundled_image_shows_without_network(monkeypatch):
+    """원격 설정을 하나도 받지 못한 상태."""
+    monkeypatch.setattr(exit_ad, "_remote_banner", {})
+    monkeypatch.setattr(exit_ad, "_remote_image_path", None)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("network"))
+    dialog = exit_ad.ExitAdDialog()
+    dialog.show()
+    image = dialog.findChild(QLabel, "AdImage")
+    badge = dialog.findChild(QLabel, "AdBadge")
+    assert image.isVisible() and not image.pixmap().isNull()
+    assert image.width() / image.height() == pytest.approx(720 / 540, abs=0.01)
+    assert image.accessibleName() == "광고: OFFCUT 사이트 열기"
+    assert badge.isVisible() and "AD" in badge.text()
+    parts = [image, badge, *dialog.findChildren(QPushButton)]
+    for part in parts:  # AD 표시와 닫기 단추를 이미지가 가리지 않는다
+        area = QRect(part.mapTo(dialog, QPoint(0, 0)), part.size())
+        assert dialog.rect().contains(area)
+        assert not any(area.intersects(QRect(other.mapTo(dialog, QPoint(0, 0)), other.size()))
+                       for other in parts if other is not part)
+    QTest.keyClick(dialog, Qt.Key_Escape)
+    assert not dialog.isVisible()
+
+
+@pytest.mark.parametrize("room", [(1920, 1040), (1280, 680), (683, 344), (640, 360)])
+def test_image_fits_small_screens_without_distortion(room):
+    size = exit_ad._fit(QSize(720, 540), QSize(*room))
+    assert size.width() <= min(520, room[0])
+    assert size.height() + exit_ad._AROUND_IMAGE_PX <= room[1]
+    assert size.width() / size.height() == pytest.approx(4 / 3, abs=0.01)
+
+
+def test_unreadable_remote_image_falls_back_to_the_bundled_one(banner, monkeypatch, tmp_path):
+    banner()
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not an image")
+    monkeypatch.setattr(exit_ad, "_remote_image_path", bad)
+    assert exit_ad.ExitAdDialog().findChild(QLabel, "AdImage") is not None
 
 
 def test_wrong_types_do_not_break_dialog(banner):
@@ -62,7 +105,7 @@ def test_wrong_types_do_not_break_dialog(banner):
     assert exit_ad._cfg("enabled", True) is False
 
 
-def test_remote_subtitle_is_always_ignored(banner):
+def test_remote_subtitle_is_always_ignored(banner, no_image):
     banner(subtitle="싹싹김치가 만든 브랜드")
     texts = [label.text() for label in exit_ad.ExitAdDialog().findChildren(QLabel)]
     assert "싹싹김치가 만든 브랜드" not in texts
