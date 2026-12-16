@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .tokens import APP_NAME
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 BUILD_DATE = "2026-12-16"
 
 

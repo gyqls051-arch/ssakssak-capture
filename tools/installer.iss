@@ -6,7 +6,7 @@
 #define MyAppName "싹싹김치 캡쳐 도구"
 ; 설치 폴더, 실행 파일, 자동 실행 등록에 쓰는 예전 이름. 바꾸면 업데이트가 끊기거나 두 벌이 된다.
 #define MyFileName "싹싹김치 캡처"
-#define MyAppVersion "1.0.7"
+#define MyAppVersion "1.0.8"
 #define MyAppPublisher "싹싹김치"
 #define MyAppURL "https://github.com/gyqls051-arch/ssakssak-capture"
 #define MyAppExeName "싹싹김치 캡처.exe"

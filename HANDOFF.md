@@ -1,10 +1,12 @@
 # HANDOFF — 싹싹김치 캡처
 
-> 작업 인계 문서. 마지막 갱신: 2026-07-11
+> 작업 인계 문서. 마지막 갱신: 2026-12-16
 > 프로젝트 전체 가이드는 [CLAUDE.md](CLAUDE.md), 작업 지시서는 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) 참고. 이 문서는 "지금 상태 + 다음 할 일"만.
 
 ## 한 줄 요약
-**v1.0.4 빌드·릴리즈 완료 + 싹싹김치 공홈 게시 완료** — https://github.com/gyqls051-arch/ssakssak-capture/releases/tag/v1.0.4
+**최신 공개 버전: v1.0.8** (2026-12-16) — https://github.com/gyqls051-arch/ssakssak-capture/releases/tag/v1.0.8 · 바뀐 점은 [CHANGELOG.md](CHANGELOG.md), 공개 순서는 [docs/release.md](docs/release.md)
+
+이전: v1.0.4 빌드·릴리즈와 싹싹김치 공홈 게시 완료.
 DPI/멀티모니터 버그 수정 + 인코더 폴백 업그레이드 + 프리즈 프레임 캡처 (계획서 Phase 1+2).
 **Windows 전용으로 확정** — macOS 작업 금지 (CLAUDE.md 비-자명 결정).
 👉 **다음 할 일: ① 실기 테스트 2건(아래), ② 기능 개발은 계획서 Phase 3부터**
