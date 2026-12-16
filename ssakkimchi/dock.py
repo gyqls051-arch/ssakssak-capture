@@ -21,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QBoxLayout,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QPushButton,
     QVBoxLayout,
@@ -54,17 +55,18 @@ class DockSize:
     padding: int
     gap: int
     separator: int
+    lanes: int = 1   # 작은 화면에서는 단추를 여러 줄로 나눈다
 
 
 _HORIZONTAL = (
     DockSize(True, 70, 0, 25, 14, 46, 12, 3, 13),
     DockSize(False, 44, 44, 24, 0, 36, 8, 2, 11),
-    DockSize(False, 34, 34, 20, 0, 30, 7, 0, 7),
+    *(DockSize(False, 34, 34, 20, 0, 30, 7, 0, 7, lanes) for lanes in (1, 2, 3)),
 )
 _VERTICAL = (
     DockSize(True, 57, 92, 23, 13, 44, 10, 2, 11),
     DockSize(False, 44, 44, 24, 0, 36, 8, 2, 11),
-    DockSize(False, 32, 32, 19, 0, 28, 7, 0, 7),
+    *(DockSize(False, 32, 32, 19, 0, 28, 7, 0, 7, lanes) for lanes in (1, 2, 3)),
 )
 _TUCK = 32
 
@@ -255,6 +257,15 @@ class Dock(QWidget):
             return self._LAYOUT_WHEN_VERTICAL
         return item
 
+    def _groups(self) -> List[List[DockItem]]:
+        groups: List[List[DockItem]] = [[]]
+        for item in self.ITEMS:
+            if item.key == "__sep__":
+                groups.append([])
+            else:
+                groups[-1].append(self._item_for(item))
+        return groups
+
     def _button_width(self, item: DockItem, size: DockSize) -> int:
         if size.labels and self.orientation() == "horizontal":
             return QFontMetrics(ui.font(size.text, 710)).horizontalAdvance(item.name) + 26
@@ -263,13 +274,17 @@ class Dock(QWidget):
     def _length(self, size: DockSize) -> int:
         """이 치수로 만들었을 때 도크의 긴 쪽 길이."""
         horizontal = self.orientation() == "horizontal"
-        total = size.logo + _TUCK + size.padding * 2 + size.gap * len(self.ITEMS)
-        for item in self.ITEMS:
-            if item.key == "__sep__":
-                total += size.separator
+        total = size.logo + _TUCK + size.padding * 2 + (2 * 8 if horizontal and size.labels else 0)
+        parts = 2
+        for group in self._groups():
+            if size.labels and horizontal:
+                rows = [self._button_width(item, size) for item in group]
             else:
-                total += self._button_width(self._item_for(item), size) if horizontal else size.button
-        return total + size.gap + (2 * 8 if horizontal and size.labels else 0)
+                rows = [size.button] * -(-len(group) // size.lanes)
+            total += sum(rows)
+            parts += len(rows)
+        separators = len(self._groups()) - 1
+        return total + separators * size.separator + size.gap * (parts + separators - 1)
 
     def _best_size(self, screen=None) -> DockSize:
         sizes = _HORIZONTAL if self.orientation() == "horizontal" else _VERTICAL
@@ -324,17 +339,20 @@ class Dock(QWidget):
             column.addSpacing(11 - size.gap)
 
         self._buttons = {}
-        for item in self.ITEMS:
-            if item.key == "__sep__":
+        for number, group in enumerate(self._groups()):
+            if number:
                 column.addWidget(self._make_separator(is_vertical, size), alignment=cross_align)
-                continue
-            item = self._item_for(item)
-            btn = IconButton(item, size, self._button_width(item, size))
-            btn.clicked.connect(lambda _=False, k=item.key: self.item_clicked.emit(k))
-            btn.hovered_in.connect(self._on_button_hover_in)
-            btn.hovered_out.connect(self._on_button_hover_out)
-            column.addWidget(btn, alignment=cross_align)
-            self._buttons[item.key] = btn
+            grid = QGridLayout()
+            grid.setSpacing(size.gap)
+            for i, item in enumerate(group):
+                btn = IconButton(item, size, self._button_width(item, size))
+                btn.clicked.connect(lambda _=False, k=item.key: self.item_clicked.emit(k))
+                btn.hovered_in.connect(self._on_button_hover_in)
+                btn.hovered_out.connect(self._on_button_hover_out)
+                along, lane = divmod(i, size.lanes)
+                grid.addWidget(btn, *((along, lane) if is_vertical else (lane, along)))
+                self._buttons[item.key] = btn
+            column.addLayout(grid)
 
         self._tuck_btn = ui.icon_button("chevron_right", "가장자리에 숨기기", size=_TUCK, glyph=18)
         self._tuck_btn.clicked.connect(self.toggle_tuck)
@@ -344,7 +362,8 @@ class Dock(QWidget):
         column.addStretch(1)
         # 도크가 보이는 중에 방향을 바꾸면 새 내용이 아직 숨은 상태라 크기가 0으로 계산된다.
         self._root.show()
-        across = (size.width if is_vertical else size.button) + size.padding * 2
+        lane = size.width if is_vertical else size.button
+        across = lane * size.lanes + size.gap * (size.lanes - 1) + size.padding * 2
         along = self._length(size)
         self.setFixedSize(*((across, along) if is_vertical else (along, across)))
 

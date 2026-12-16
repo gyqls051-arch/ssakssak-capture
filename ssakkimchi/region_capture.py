@@ -9,6 +9,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from . import ui
+from .capture_exclude import exclude_from_capture
 from .capture_core import active_screen_info, grab_qimage
 from .coords import screen_physical_geometry
 from .tokens import COLORS
@@ -52,6 +53,7 @@ class RegionCaptureOverlay(QWidget):
         self._cursor_pos = QPoint(0, 0)
         self._frozen: QImage | None = None
         self._frozen_pm = QPixmap()
+        exclude_from_capture(self)  # 녹화 중에 영역을 골라도 영상에 찍히지 않게
 
     def begin(self, freeze: bool = True) -> None:
         self._start = None

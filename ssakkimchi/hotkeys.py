@@ -220,17 +220,18 @@ class HotkeyManager(QObject):
         super().__init__()
         self._listener: Optional[object] = None
         self.rejected: list = []  # 마지막 start()에서 등록하지 못한 동작
+        self.registered: Dict[str, str] = {}  # 지금 작동하는 동작 → 조합
 
     def start(self, bindings: Dict[str, str]) -> bool:
         """전역 핫키 등록. 하나라도 등록되면 True.
 
         잘못된 조합 문자열 1개 때문에 전체가 죽지 않도록, 조합별로
         검증해서 나쁜 것만 건너뛴다. 건너뛴 동작은 rejected에 남긴다."""
-        self.rejected = []
+        self.rejected, self.registered = [], {}
         if _pkb is None:
             log.error("pynput unavailable — global hotkeys disabled")
             return False
-        mapping = {}
+        mapping, actions = {}, {}
         for action, combo in bindings.items():
             combo = (combo or "").strip()
             if not combo:
@@ -240,6 +241,7 @@ class HotkeyManager(QObject):
                 self.rejected.append(action)
                 continue
             mapping[combo] = self._make_emitter(action)
+            actions[action] = combo
         if not mapping:
             log.warning("no valid hotkey bindings to register")
             return False
@@ -250,6 +252,7 @@ class HotkeyManager(QObject):
             log.exception("GlobalHotKeys start failed")
             self._listener = None
             return False
+        self.registered = actions
         return True
 
     def restart(self, bindings: Dict[str, str]) -> bool:

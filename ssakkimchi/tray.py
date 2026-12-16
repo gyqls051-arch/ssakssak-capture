@@ -3,6 +3,7 @@ from typing import Callable
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QSystemTrayIcon
 
+from .hotkeys import pynput_to_qt
 from .icons import app_icon
 from .tokens import APP_NAME
 from .ui import Menu
@@ -31,23 +32,27 @@ class TrayController:
 
         menu.addSeparator()
 
-        region = QAction("부분 캡처\tAlt+1", menu)
+        region = QAction("부분 캡처", menu)
         region.triggered.connect(on_region)
         menu.addAction(region)
+        self._actions = {"region": region}
 
-        color = QAction("색 추출\tAlt+5", menu)
+        color = QAction("색 추출", menu)
         color.triggered.connect(on_color)
         menu.addAction(color)
+        self._actions["color"] = color
 
         if on_record is not None:
-            record = QAction("화면 녹화 (시작/정지)\tAlt+8", menu)
+            record = QAction("화면 녹화 (시작/정지)", menu)
             record.triggered.connect(on_record)
             menu.addAction(record)
+            self._actions["record"] = record
 
         if on_gif is not None:
-            gif = QAction("GIF 녹화 (시작/정지)\tAlt+9", menu)
+            gif = QAction("GIF 녹화 (시작/정지)", menu)
             gif.triggered.connect(on_gif)
             menu.addAction(gif)
+            self._actions["gif"] = gif
 
         menu.addSeparator()
 
@@ -65,6 +70,12 @@ class TrayController:
         self._on_toggle = on_toggle_dock
         self._tray.activated.connect(self._on_activated)
         self._tray.show()
+
+    def set_hotkeys(self, bindings: dict) -> None:
+        """작동하는 단축키를 메뉴 오른쪽에 적는다. 없으면 비운다."""
+        for key, action in self._actions.items():
+            name, combo = action.text().split("\t")[0], pynput_to_qt(bindings.get(key, ""))
+            action.setText(f"{name}\t{combo}" if combo else name)
 
     def _on_activated(self, reason) -> None:
         if reason == QSystemTrayIcon.DoubleClick or reason == QSystemTrayIcon.Trigger:
