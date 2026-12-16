@@ -61,6 +61,18 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
+; 1.0.8 까지의 설치본이 깐 Qt 부품. 덮어 설치하면 남으므로 파일 하나씩 지운다(Virtual Keyboard 는 GPL 전용).
+; 폴더째나 와일드카드로 지우지 않는다. tests/test_bundle_parts.py 가 이 목록을 본다.
+Type: files; Name: "{app}\_internal\PySide6\Qt6VirtualKeyboard.dll"
+Type: files; Name: "{app}\_internal\PySide6\plugins\platforminputcontexts\qtvirtualkeyboardplugin.dll"
+Type: files; Name: "{app}\_internal\PySide6\Qt6Qml.dll"
+Type: files; Name: "{app}\_internal\PySide6\Qt6QmlMeta.dll"
+Type: files; Name: "{app}\_internal\PySide6\Qt6QmlModels.dll"
+Type: files; Name: "{app}\_internal\PySide6\Qt6QmlWorkerScript.dll"
+Type: files; Name: "{app}\_internal\PySide6\Qt6Quick.dll"
+Type: files; Name: "{app}\_internal\PySide6\Qt6Pdf.dll"
+Type: files; Name: "{app}\_internal\PySide6\opengl32sw.dll"
+Type: files; Name: "{app}\_internal\PySide6\plugins\imageformats\qpdf.dll"
 ; 예전 이름으로 만든 바로가기 가운데 손대지 않은 것만 지운다. 아래에서 새 이름으로 다시 만든다.
 Type: files; Name: "{group}\{#MyFileName}.lnk"; Check: IsUntouchedShortcut('{group}\{#MyFileName}.lnk')
 Type: files; Name: "{userdesktop}\{#MyFileName}.lnk"; Tasks: desktopicon; Check: IsUntouchedShortcut('{userdesktop}\{#MyFileName}.lnk')
