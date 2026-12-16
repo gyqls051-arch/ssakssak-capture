@@ -1,4 +1,4 @@
-"""싹싹김치 캡처 — 배포용 패키징 한 방 스크립트.
+"""싹싹캡처 — 배포용 패키징 한 방 스크립트.
 
 1) bin/ffmpeg.exe 확보 (고정된 LGPL 빌드만 허용, SHA-256·라이선스가 다르면 중단)
 2) pyinstaller build.spec 실행
@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,8 +45,8 @@ _ISCC_CANDIDATES = [
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_LICENSES.md", "licenses")
 
 
-README_TEMPLATE = """싹싹김치 캡쳐 도구 - 사용 안내
-==============================
+README_TEMPLATE = """싹싹캡처 - 사용 안내
+====================
 
 [설치 / 실행]
 1. 압축을 원하는 위치에 풀어주세요 (예: C:\\Program Files\\싹싹김치 캡처\\).
@@ -86,7 +87,7 @@ README_TEMPLATE = """싹싹김치 캡쳐 도구 - 사용 안내
 - 폴더 통째로 삭제. 사용자 데이터는 C:\\Users\\<사용자>\\.ssakkimchi\\ 폴더 (수동 삭제).
 - PrtSc 가로채기 기능을 켰었다면 도크 우클릭에서 먼저 "Windows 기본으로 되돌리기"를 누르세요.
 
-문제 생기면 도크 우클릭 → "싹싹김치 캡쳐 도구 종료" 후 다시 실행해보세요.
+문제 생기면 도크 우클릭 → "싹싹캡처 종료" 후 다시 실행해보세요.
 """
 
 
@@ -108,6 +109,16 @@ def log(msg: str) -> None:
     print(f"[package] {msg}")
 
 
+# 배포할 수 없거나(Qt Virtual Keyboard 는 GPL 전용) 쓰지 않는 Qt 부품. build.spec 의 _DROP 이 뺀다.
+BANNED_PARTS = re.compile(r"virtualkeyboard|qt6qml|qt6quick|qt6pdf|^qpdf|opengl32sw", re.I)
+
+
+def check_bundle(folder: Path = APP_FOLDER) -> None:
+    found = sorted(p.name for p in folder.rglob("*") if p.is_file() and BANNED_PARTS.search(p.name))
+    if found:
+        raise RuntimeError(f"빼야 할 Qt 부품이 빌드에 들어갔음: {', '.join(found)}")
+
+
 def run_pyinstaller() -> None:
     log("running pyinstaller...")
     cmd = [sys.executable, "-m", "PyInstaller", "build.spec", "--noconfirm", "--clean"]
@@ -122,6 +133,7 @@ def run_pyinstaller() -> None:
         raise RuntimeError(f"pyinstaller failed (rc={proc.returncode})")
     # 실제로 배포되는 사본을 한 번 더 확인한다.
     verify_ffmpeg(BUNDLED_FFMPEG)
+    check_bundle()
     log("pyinstaller done")
 
 

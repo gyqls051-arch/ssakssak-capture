@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-싹싹김치 캡쳐 도구(Ssak Kimchi Capture) 빌드 산출물에는 아래 제3자 소프트웨어가 포함되거나 함께 배포됩니다.
+싹싹캡처(SsakSsak Capture) 빌드 산출물에는 아래 제3자 소프트웨어가 포함되거나 함께 배포됩니다.
 본 앱은 [싹싹김치 프리웨어 라이선스](LICENSE)로 배포하며, 아래 컴포넌트들은 각자의 라이선스 조건에 따릅니다.
 
 ---
@@ -8,20 +8,32 @@
 ## 1. Python 런타임 및 표준 라이브러리
 
 - **라이선스**: Python Software Foundation License (PSF-2.0)
+- **버전**: CPython 3.12.10
+- **전문**: 동봉된 `licenses/PSF-2.0.txt`(Windows 배포본의 추가 조건 포함), `licenses/PYTHON-INCORPORATED.txt`(함께 든 구성요소)
+- **소스**: https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz
 - **출처**: https://www.python.org/
 - **포함 방식**: PyInstaller가 Python 인터프리터와 표준 라이브러리를 인스톨러에 동적 포함
 
 ---
 
-## 2. PySide6 (Qt for Python)
+## 2. PySide6 · shiboken6 (Qt for Python) 와 Qt 6 런타임
 
 - **라이선스**: LGPL-3.0-only (공급자 표기 `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` 중 LGPL-3.0 선택). 별도의 Qt 예외 조항은 적용하지 않습니다.
 - **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt`
-- **소스 코드**: https://code.qt.io/cgit/pyside/pyside-setup.git/ , https://download.qt.io/official_releases/QtForPython/
+- **저작권**: Copyright (C) The Qt Company Ltd. and other contributors
+- **소스 (이 배포본과 같은 버전)**:
+  - PySide6 · shiboken6: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.1-src/pyside-setup-everywhere-src-6.11.1.tar.xz
+  - Qt Base: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtbase-everywhere-src-6.11.1.tar.xz
+  - Qt SVG: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtsvg-everywhere-src-6.11.1.tar.xz
+  - Qt Image Formats: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtimageformats-everywhere-src-6.11.1.tar.xz
+  - Qt Translations: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qttranslations-everywhere-src-6.11.1.tar.xz
 - **출처**: https://www.qt.io/qt-for-python
 - **버전**: 6.11.1
 - **사용 방식**: PyInstaller가 PySide6 동적 라이브러리(.pyd/.dll)를 번들. 본 앱은 PySide6를 동적으로 import하여 사용 (정적 링크 없음). LGPLv3 의무 사항 준수.
-- **사용자 권리**: 본 앱에 번들된 PySide6/Qt 라이브러리를 다른 호환 버전으로 교체할 수 있습니다. 교체 절차는 PyInstaller 빌드 폴더 내 동일 이름의 `.pyd`/`.dll` 파일을 호환 버전으로 덮어쓰기 하시면 됩니다.
+- **사용자 권리**: 본 앱에 번들된 PySide6/Qt 라이브러리를 다른 호환 버전으로 교체할 수 있습니다. 교체 절차는 PyInstaller 빌드 폴더 내 동일 이름의 `.pyd`/`.dll` 파일을 호환 버전으로 덮어쓰기 하시면 됩니다. 이 라이브러리를 고친 것으로 바꿔 쓰거나, 그 수정본을 디버깅하려고 역분석하는 것은 본 앱의 라이선스가 막지 않습니다.
+- **Qt 안에 든 제3자 구성요소**: zlib, libpng, libjpeg-turbo, FreeType, HarfBuzz, PCRE2, libtiff, libwebp, double-conversion 등. 저작권 표시와 원문은 `licenses/QT-THIRD-PARTY.txt`
+- This software is based in part on the work of the Independent JPEG Group.
+- Portions of this software are copyright (c) The FreeType Project (www.freetype.org). All rights reserved.
 
 ---
 
@@ -115,6 +127,29 @@
 - **출처**: https://github.com/orioncactus/pretendard/tree/v1.3.9
 - **버전**: 1.3.9 (`PretendardVariable.ttf`, 고치지 않은 원본)
 - **사용 방식**: 앱 화면의 글자. 실행 중인 앱에만 등록하며 Windows에 설치하지 않습니다.
+
+---
+
+## 12. OpenSSL (3.0.16, 3.5.9)
+
+- **라이선스**: Apache License 2.0
+- **전문**: `licenses/PSF-2.0.txt` 안의 Apache License 2.0
+- **소스**: https://github.com/openssl/openssl/releases
+- **포함 방식**: `libssl-3*.dll`, `libcrypto-3*.dll` (Python 의 `ssl` 과 Qt 의 TLS 플러그인용)
+
+---
+
+## 13. six (`pynput` 이 쓰는 라이브러리)
+
+- **라이선스**: MIT, Copyright (c) 2010-2024 Benjamin Peterson
+- **출처**: https://github.com/benjaminp/six
+
+---
+
+## 14. Microsoft Visual C++ 런타임 / Universal CRT
+
+- **라이선스**: Microsoft Distributable Code (`licenses/PSF-2.0.txt` 의 Windows 추가 조건)
+- **포함 방식**: `VCRUNTIME140*.dll`, `MSVCP140*.dll`, `ucrtbase.dll`, `api-ms-win-*.dll` 을 고치지 않고 포함
 
 ---
 

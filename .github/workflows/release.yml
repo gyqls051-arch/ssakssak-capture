@@ -30,7 +30,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.10'  # THIRD_PARTY_LICENSES.md 에 적은 버전과 같아야 한다
 
       - name: Verify tag matches app + installer versions
         shell: pwsh
@@ -95,7 +95,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = $env:APP_VERSION
-          $title = "싹싹김치 캡처 v$ver"
+          $title = "싹싹캡처 v$ver"
           $extra = @()
           if ($env:SIGNED -ne 'true') { $title += " (미서명 초안)"; $extra += '--draft' }
           # 고정 파일명 자산: 공홈이 releases/latest/download/<고정명> 으로 항상 최신을 가리키게 함

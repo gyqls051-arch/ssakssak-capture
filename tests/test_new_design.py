@@ -220,4 +220,8 @@ def test_names_change_but_update_identity_does_not(launch):  # noqa: F811
     assert "AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}" in setup
     assert '#define MyFileName "싹싹김치 캡처"' in setup and r"DefaultDirName={userpf}\{#MyFileName}" in setup
     assert 'ValueName: "{#MyFileName}"' in setup
+    # 옛 이름 바로가기는 손대지 않은 것만 지운다
+    deletes = setup.split("[InstallDelete]")[1].split("[Icons]")[0]
+    lines = [line for line in deletes.splitlines() if line.startswith("Type:")]
+    assert len(lines) == 4 and all("Check: IsUntouchedShortcut(" in line for line in lines)
     assert re.findall(r'AppUserModelID: "([^"]+)"', setup) == [APP_USER_MODEL_ID] * 2
