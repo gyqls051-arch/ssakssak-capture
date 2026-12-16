@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from .logging_setup import get_logger
@@ -55,11 +55,16 @@ def read_json_dict(path: Path) -> dict:
 
 def write_json(path: Path, data: dict) -> None:
     """원자적 저장. 실패하면 OSError를 던지고 기존 파일은 그대로 둔다."""
-    payload = json.dumps(data, ensure_ascii=False, indent=2)
+    write_text(path, json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def write_text(path: Path, payload: str) -> None:
+    """원자적 저장. 실패하면 OSError를 던지고 기존 파일은 그대로 둔다."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    # tempfile은 쓰기가 막힌 폴더에서 이름을 바꿔 가며 끝없이 다시 시도한다(Windows).
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with tmp.open("x", encoding="utf-8") as f:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())

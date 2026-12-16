@@ -173,7 +173,7 @@ def test_stop_saves_a_playable_file(monkeypatch, tmp_path, qapp, mode):
     monkeypatch.setattr(recording.subprocess, "Popen", popen)
     item, done, failed = recording.RecordingController(), [], []
     item.finished.connect(lambda path, kind: done.append((path, kind)))
-    item.failed.connect(failed.append)
+    item.failed.connect(lambda message, _kept: failed.append(message))
     assert item.start(recording.RecordRegion(0, 0, 320, 240), mode=mode) is None
     time.sleep(1.2)
     item.stop()
@@ -187,3 +187,5 @@ def test_stop_saves_a_playable_file(monkeypatch, tmp_path, qapp, mode):
     assert kind == mode and path.parent == tmp_path / "캡처"
     assert recording._recording_is_readable(path)
     assert not item.is_active()
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert list((tmp_path / "ssakkimchi_recording").iterdir()) == []

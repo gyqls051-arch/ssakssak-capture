@@ -19,9 +19,10 @@ from .actions import action_labels, default_hotkeys
 from .hotkeys import HotkeyManager
 from .hotkey_dialog import HotkeyDialog
 from .paths import update_prefs_path
+from .safe_json import write_text
 from .settings import saved_elsewhere
 from .palette_panel import PalettePanel
-from .recording import RecordRegion, RecordingController, cleanup_stale_temp_files
+from .recording import RecordRegion, RecordingController
 from .recording_pill import RecordingPill
 from .logging_setup import collect_diagnostics, get_logger, logs_dir
 from .system_integration import (
@@ -151,12 +152,13 @@ class SsakKimchiApp:
         self._recorder.progress.connect(self._record_pill.update_elapsed)
         self._recorder.finished.connect(self._on_recording_finished)
         self._recorder.failed.connect(self._on_recording_failed)
+        self._recorder.recovered.connect(self._on_recordings_recovered)
         self._record_pill.stop_clicked.connect(self._stop_recording)
 
         self._hotkeys.triggered.connect(self._on_hotkey, type=Qt.QueuedConnection)
 
     def start(self) -> None:
-        cleanup_stale_temp_files()
+        self._recorder.recover_leftovers()
         self._dock.show_anchored()
         self._sync_prtsc_route()
         if not self._hotkeys.start(self._current_hotkey_bindings()):
@@ -893,18 +895,29 @@ class SsakKimchiApp:
         if self._quit_after_recording:
             self.quit()
 
-    def _on_recording_failed(self, message: str) -> None:
+    def _on_recordings_recovered(self, paths) -> None:
+        names = "\n".join(p.name for p in paths[:3])
+        if len(paths) > 3:
+            names += f"\n외 {len(paths) - 3}개"
+        Toast.show_text(f"지난번에 저장을 마치지 못한 녹화를 남겨 두었습니다\n{paths[0].parent}\n{names}",
+                        duration_ms=8000)
+        reveal_in_explorer(paths[0])
+
+    def _on_recording_failed(self, message: str, kept=None) -> None:
         self._record_mode = None
         self._record_region_rect = None
         self._dock.reset_active()
         self._record_pill.hide_pill()
         self._restore_after_capture()
         message = message or "녹화 실패"
+        if kept is not None:
+            message += f"\n녹화한 영상은 남겨 두었습니다: {kept}"
+            reveal_in_explorer(Path(kept))
         if self._quit_after_recording:
             # 저장하고 종료하기로 했는데 저장하지 못했으므로, 조용히 꺼지지 않고 알린다.
             self._quit_after_recording = False
             message += "\n종료하지 않았습니다"
-        Toast.show_text(message, duration_ms=3200)
+        Toast.show_text(message, duration_ms=3200 if kept is None else 8000)
 
     def start_color_pick(self) -> None:
         if self._update_installing:
@@ -991,9 +1004,8 @@ class SsakKimchiApp:
         if not path:
             return
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                for hex_value in self._data.get("palette", []):
-                    f.write(f"{hex_value}\n")
+            # 덮어쓰다 실패해도 사용자가 고른 기존 파일이 비지 않게 한다.
+            write_text(Path(path), "".join(f"{c}\n" for c in self._data.get("palette", [])))
             Toast.show_text("팔레트 내보냄")
         except OSError:
             Toast.show_text("내보내기 실패")
