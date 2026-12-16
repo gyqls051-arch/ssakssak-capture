@@ -10,6 +10,7 @@ import mss
 from .coords import logical_to_physical_rect
 from .logging_setup import get_logger
 from .stitch import stitch_frames
+from .threads import release
 from .toast import Toast
 
 try:
@@ -26,7 +27,7 @@ IDLE_FRAMES_TO_STOP = 12
 MIN_DIFF_TO_KEEP = 1.2
 WAIT_FOR_SCROLL_FRAMES = 166  # 첫 스크롤을 약 30초 기다린다
 NO_SCROLL = "스크롤이 없어 캡처를 취소했습니다"
-NO_OVERLAP = "화면이 겹치는 곳을 찾지 못했습니다 · 더 천천히 스크롤해 주세요"
+NOT_JOINED = "스크롤한 화면을 이어 붙이지 못했습니다 · 다시 캡처해 주세요"
 
 
 class _StitchWorker(QThread):
@@ -43,7 +44,9 @@ class _StitchWorker(QThread):
 
     def run(self) -> None:
         try:
-            result = stitch_frames(self._frames)
+            result = stitch_frames(self._frames, self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                return
             if result is None:
                 self.failed.emit()
                 return
@@ -138,20 +141,24 @@ class ScrollCaptureController(QObject):
         self._stitch_worker = worker
         worker.done.connect(self._on_stitch_done)
         worker.failed.connect(self._on_stitch_failed)
-        worker.finished.connect(worker.deleteLater)
         worker.start()
 
+    def _release_worker(self) -> None:
+        # 신호는 스레드가 끝나기 직전에 온다. 끝나기 전에 놓으면 앱이 죽는다.
+        worker, self._stitch_worker = self._stitch_worker, None
+        release(worker)
+
     def _on_stitch_done(self, qimg: QImage, complete: bool) -> None:
-        self._stitch_worker = None
+        self._release_worker()
         self.finished.emit(qimg, complete)
 
     def _on_stitch_failed(self) -> None:
-        self._stitch_worker = None
-        self.cancelled.emit(NO_OVERLAP)
+        self._release_worker()
+        self.cancelled.emit(NOT_JOINED)
 
     def cancel(self) -> None:
-        # 스티칭 중 취소(주로 quit 경로): 시그널을 끊고 워커 종료를 기다려
-        # "QThread destroyed while running" 크래시를 막는다.
+        # 스티칭 중 취소(주로 quit 경로): 시그널을 끊고 다음 장에서 멈추게 한다.
+        # 그래도 끝나지 않으면 release가 붙잡아 두어 "QThread destroyed while running"을 막는다.
         worker = self._stitch_worker
         if worker is not None:
             self._stitch_worker = None
@@ -160,7 +167,8 @@ class ScrollCaptureController(QObject):
                     sig.disconnect()
                 except (RuntimeError, TypeError):
                     pass
-            worker.wait(3000)
+            worker.requestInterruption()
+            release(worker)
             self.cancelled.emit("스크롤 캡처 취소됨")
             return
         if self._finalized:

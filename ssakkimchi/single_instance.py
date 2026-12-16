@@ -1,12 +1,63 @@
-from typing import Callable, Optional
+"""같은 사용자 폴더를 쓰는 앱은 하나만 켜진다.
+
+누가 첫 앱인지는 파일 잠금으로 정한다. 동시에 켜져도 Windows가 한쪽에만 주고, 앱이 죽으면 알아서 풀린다.
+QLocalServer는 먼저 켜진 앱을 앞으로 부르는 데만 쓴다 (1.0.7 이하는 잠금 없이 이것만 쓴다)."""
+import msvcrt
+import time
+from typing import BinaryIO, Callable, Optional
 
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
+from .logging_setup import get_logger
+from .paths import user_root
+
+
+log = get_logger("single_instance")
 
 INSTANCE_KEY = "SSAKKIMCHI_CAPTURE_SINGLE_INSTANCE_v1"
 HANDSHAKE_TIMEOUT_MS = 800
 RETRY_COUNT = 3
+OTHER_START_TIMEOUT_S = 15   # 먼저 켜진 앱이 준비될 때까지
+
+FIRST, SECOND, NOT_RESPONDING = "first", "second", "not_responding"
+
+_lock_file: Optional[BinaryIO] = None  # 앱이 끝날 때까지 열어 둔다
+
+
+def _take_lock() -> bool:
+    """잠금을 얻으면 True, 다른 앱이 쥐고 있으면 False. 잠글 수 없는 환경이면 True."""
+    global _lock_file
+    if _lock_file is not None:
+        return True
+    try:
+        user_root().mkdir(parents=True, exist_ok=True)
+        handle = (user_root() / "instance.lock").open("a+b")
+    except OSError:
+        log.exception("instance lock unavailable")
+        return True
+    try:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        handle.close()
+        return False
+    _lock_file = handle
+    return True
+
+
+def claim_instance() -> str:
+    """FIRST면 계속 켠다. SECOND면 먼저 켜진 앱을 앞으로 불렀으니 끝낸다."""
+    deadline = time.monotonic() + OTHER_START_TIMEOUT_S
+    while True:
+        first = _take_lock()
+        if already_running():
+            return SECOND
+        if first:
+            return FIRST
+        if time.monotonic() > deadline:
+            return NOT_RESPONDING
+        time.sleep(0.2)
 
 
 def already_running() -> bool:

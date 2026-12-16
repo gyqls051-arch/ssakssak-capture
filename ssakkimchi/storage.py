@@ -1,7 +1,7 @@
 """palette.json: 추출한 색, 단축키, 도크 상태."""
 import re
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from .actions import default_hotkeys
 from .hotkeys import normalize_combo
@@ -48,6 +48,22 @@ def clean_dock_state(value: object) -> Dict[str, Any]:
     return out
 
 
+def prtsc_record(value: Optional[int]) -> Dict[str, Any]:
+    """바꾸기 전의 Windows PrtSc 값. None은 '값이 없었음'이라 따로 표시해 손상과 구별한다."""
+    return {"value": value, "existed": value is not None}
+
+
+def _read_prtsc_record(saved: object) -> Dict[str, Any]:
+    """확실히 알 수 있는 기록만 그대로, 나머지는 {"unknown": True}."""
+    if isinstance(saved, dict):
+        value, existed = saved.get("value"), saved.get("existed")
+        if value is None and existed is False:
+            return prtsc_record(None)
+        if type(value) is int and 0 <= value <= 0xFFFFFFFF and existed is not False:
+            return prtsc_record(value)
+    return {"unknown": True}
+
+
 def load_data() -> Dict[str, Any]:
     data = read_json_dict(_storage_path())
     merged = default_data()
@@ -65,10 +81,8 @@ def load_data() -> Dict[str, Any]:
         dock = clean_dock_state(settings_in.get("dock"))
         if dock:
             merged["settings"]["dock"] = dock
-        original = settings_in.get("prtsc_original")
-        if isinstance(original, dict):
-            value = original.get("value")
-            merged["settings"]["prtsc_original"] = {"value": value if value in (0, 1) else None}
+        if "prtsc_original" in settings_in:
+            merged["settings"]["prtsc_original"] = _read_prtsc_record(settings_in["prtsc_original"])
     return merged
 
 

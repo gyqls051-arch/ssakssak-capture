@@ -338,6 +338,9 @@ class FakeRecorder:
     def is_saving(self):
         return self.saving
 
+    def is_converting(self):
+        return False
+
     def stop(self):
         self.stops += 1
 

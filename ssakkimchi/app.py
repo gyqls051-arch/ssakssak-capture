@@ -25,6 +25,7 @@ from .palette_panel import PalettePanel
 from .recording import RecordRegion, RecordingController
 from .recording_pill import RecordingPill
 from .logging_setup import collect_diagnostics, get_logger, logs_dir
+from .threads import release
 from .system_integration import (
     disable_snipping_route,
     enable_snipping_route,
@@ -52,7 +53,7 @@ log = get_logger("app")
 from .region_capture import RegionCaptureOverlay
 from .scroll_capture import ScrollCaptureController
 from .shell_utils import reveal_in_explorer
-from .storage import load_data, save_data
+from .storage import load_data, prtsc_record, save_data
 from .toast import Toast
 from .tokens import PALETTE_MAX_HISTORY, PANEL_GAP
 from .tray import TrayController
@@ -85,9 +86,11 @@ class SsakKimchiApp:
         # 먹통이 되는데, 이를 막기 위한 장치.
         # 원래 값은 끄기 전에 파일에도 적어 둔다. 복원하지 못하고 꺼졌다면
         # 지금 레지스트리 값은 우리가 쓴 0이므로, 적어 둔 값을 원래 값으로 쓴다.
+        # 적어 둔 값을 믿을 수 없으면 되돌리지 않는다 (_sync_prtsc_route에서 알린다).
         pending = self._data["settings"].get("prtsc_original")
-        self._prtsc_original = pending["value"] if pending else read_snipping_route_raw()
-        self._prtsc_taken_over = pending is not None
+        known = pending is not None and "value" in pending
+        self._prtsc_original = pending["value"] if known else None
+        self._prtsc_taken_over = known
         self._prtsc_restored = False
         # 인터프리터 강제 종료/예외 경로에서도 한 번은 복원이 돌도록 atexit 등록.
         atexit.register(self._restore_prtsc_on_exit)
@@ -170,9 +173,11 @@ class SsakKimchiApp:
         self._update_client.recover()
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
         self._check_updates_at_start()
-        # 종료 배너의 원격 오버라이드 (promo.json) — 시작 시 미리 받아둔다
-        from .exit_ad import fetch_remote_banner
-        fetch_remote_banner("capture")
+        if should_auto_check(load_alert_prefs(update_prefs_path())):
+            # 종료 배너의 원격 오버라이드 (promo.json) — 시작 시 미리 받아둔다.
+            # 자동 확인을 껐으면 사용 중지 확인 한 번 말고는 접속하지 않는다.
+            from .exit_ad import fetch_remote_banner
+            fetch_remote_banner("capture")
 
     # 리포 루트의 version.json (raw.githubusercontent — 무료, CI가 태그 릴리스 때 갱신)
     VERSION_INFO_URL = (
@@ -330,14 +335,30 @@ class SsakKimchiApp:
         """PrtSc를 단축키로 쓰는 동안만 Windows의 PrtSc 연결을 끈다. 실패하면 False."""
         settings = self._data.setdefault("settings", {})
         wanted = "<print_screen>" in self._current_hotkey_bindings().values()
+        if "unknown" in settings.get("prtsc_original", {}):
+            # 기록이 손상돼 원래 값을 알 수 없다. 추측해서 지우거나 바꾸지 않고 지금 값을 둔다.
+            log.warning("saved PrtSc value is unusable, leaving Windows as it is")
+            settings.pop("prtsc_original")
+            self._save_data()
+            if get_prtsc_routes_to_snipping() is False:
+                Toast.show_text("PrtSc의 원래 Windows 설정을 알 수 없어 그대로 두었습니다\n"
+                                "도크 우클릭 메뉴에서 Windows 기본으로 되돌릴 수 있습니다", duration_ms=5000)
         if not wanted:
             # 더 쓰지 않거나, 지난번에 복원하지 못하고 꺼진 경우
             self._restore_prtsc_on_exit()
             return True
         if "prtsc_original" not in settings:
-            self._prtsc_original = read_snipping_route_raw()
-            settings["prtsc_original"] = {"value": self._prtsc_original}
-            self._save_data()
+            # 원래 값을 읽고 파일에 적는 데까지 성공해야 바꾼다. 아니면 되돌릴 방법이 없다.
+            try:
+                original = read_snipping_route_raw()
+            except OSError:
+                log.exception("reading the PrtSc value failed")
+                return False
+            settings["prtsc_original"] = prtsc_record(original)
+            if not self._save_data():
+                settings.pop("prtsc_original")
+                return False
+            self._prtsc_original = original
         if not disable_snipping_route():
             log.warning("PrtSc route could not be disabled")
             if not self._prtsc_taken_over:
@@ -356,7 +377,8 @@ class SsakKimchiApp:
         hotkeys["region"] = "<print_screen>"
         if not self._sync_prtsc_route():
             hotkeys["region"] = previous
-            Toast.show_text("Windows 설정 변경 실패", duration_ms=2400)
+            self._save_data()
+            Toast.show_text("PrtSc 설정을 바꾸지 못했습니다 · 원래 설정은 그대로입니다", duration_ms=3000)
             return
         self._save_data()
         hk_ok = self._hotkeys.restart(hotkeys)
@@ -722,10 +744,10 @@ class SsakKimchiApp:
         self._restore_after_capture()
         self._deliver_capture(
             image, kind="scroll",
-            label="스크롤 캡처됨" if complete else "스크롤 캡처 · 앞부분만 저장됨")
+            label="스크롤 캡처됨" if complete else "스크롤 캡처 · 이어진 곳 확인 필요")
         if not complete:
-            Toast.show_text("겹치는 곳을 찾지 못해 이어진 곳까지만 저장했습니다\n더 천천히 스크롤해 주세요",
-                            duration_ms=4000)
+            Toast.show_text("겹치는 곳을 확신할 수 없는 곳은 주황색 선으로 표시하고 모두 남겼습니다\n"
+                            "선 앞뒤로 같은 내용이 또 나오거나 빠진 곳이 있을 수 있습니다", duration_ms=6000)
 
     def _on_scroll_cancelled(self, reason: str) -> None:
         self._scroll_controller = None
@@ -749,17 +771,12 @@ class SsakKimchiApp:
             self._restore_after_capture()
             Toast.show_text("OCR 모듈 없음")
             return
-        # 이전 OCR 워커가 아직 돌고 있으면 안전하게 떼어낸다.
-        # 단순 참조 덮어쓰기는 QThread가 GC되며 "Destroyed while thread is
-        # still running" 크래시를 유발하므로, 시그널을 끊고 deleteLater로
-        # 수명 관리를 Qt에 넘긴 뒤 새 워커로 교체한다.
+        # 이전 OCR 워커가 아직 돌고 있으면 안전하게 떼어낸다 (threads.release 참고).
         self._detach_ocr_worker()
         worker = OcrWorker(image)
         self._ocr_worker = worker
         worker.finished_ok.connect(self._on_ocr_done)
         worker.failed.connect(self._on_ocr_failed)
-        # 스레드가 끝나면 Qt가 객체를 정리하도록 한다(참조가 None이 돼도 안전).
-        worker.finished.connect(worker.deleteLater)
         Toast.show_text("OCR 분석 중...", duration_ms=1200)
         worker.start()
         self._restore_after_capture()
@@ -767,37 +784,26 @@ class SsakKimchiApp:
     def _detach_ocr_worker(self) -> None:
         """진행 중인 OCR 워커를 안전하게 분리한다.
 
-        시그널을 끊어 콜백이 더는 안 오게 하고, 인터럽션을 요청한 뒤
-        잠깐 wait 한다. 끝나지 않아도 deleteLater로 수명을 Qt에 위임해
-        QThread 파괴 크래시를 막는다."""
-        worker = self._ocr_worker
-        self._ocr_worker = None
+        시그널을 끊어 콜백이 더는 안 오게 하고, 인터럽션을 요청한 뒤 잠깐 기다린다.
+        끝나지 않으면 threads.release가 끝날 때까지 붙잡아 둔다."""
+        worker, self._ocr_worker = self._ocr_worker, None
         if worker is None:
             return
-        try:
-            worker.finished_ok.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        try:
-            worker.failed.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        try:
-            if worker.isRunning():
-                worker.requestInterruption()
-                worker.quit()
-                worker.wait(2000)
-        except RuntimeError:
-            # 이미 파괴된 경우 등 — 무시
-            return
-        try:
-            worker.finished.connect(worker.deleteLater)
-            worker.deleteLater()
-        except RuntimeError:
-            pass
+        for sig in (worker.finished_ok, worker.failed):
+            try:
+                sig.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+        worker.requestInterruption()
+        release(worker, 2000)
+
+    def _release_ocr_worker(self) -> None:
+        # 신호는 스레드가 끝나기 직전에 온다.
+        worker, self._ocr_worker = self._ocr_worker, None
+        release(worker)
 
     def _on_ocr_done(self, text: str) -> None:
-        self._ocr_worker = None
+        self._release_ocr_worker()
         if not text:
             Toast.show_text("OCR 결과 없음")
             return
@@ -811,7 +817,7 @@ class SsakKimchiApp:
         dlg.activateWindow()
 
     def _on_ocr_failed(self, message: str) -> None:
-        self._ocr_worker = None
+        self._release_ocr_worker()
         Toast.show_text(message or "OCR 실패")
 
     def start_record_video(self) -> None:
@@ -880,7 +886,7 @@ class SsakKimchiApp:
             Toast.show_text("녹화 정지 · 인코딩 중…", duration_ms=1400)
         self._recorder.stop()
 
-    def _on_recording_finished(self, path, kind: str) -> None:
+    def _on_recording_finished(self, path, kind: str, kept=None) -> None:
         self._record_mode = None
         self._record_region_rect = None
         self._dock.reset_active()
@@ -890,18 +896,23 @@ class SsakKimchiApp:
         where = ""
         if saved_elsewhere(Path(path)):
             where = f"\n지정한 폴더를 쓸 수 없어 다른 곳에 저장됨: {Path(path).parent}"
-        Toast.show_text(f"{label}\n{Path(path).name}{where}", duration_ms=4000 if where else 2600)
+        if kept is not None:
+            where += f"\n원본 영상이 온전한지 확신할 수 없어 함께 남겼습니다: {kept}"
+        Toast.show_text(f"{label}\n{Path(path).name}{where}",
+                        duration_ms=8000 if kept else 4000 if where else 2600)
         reveal_in_explorer(Path(path))
         if self._quit_after_recording:
             self.quit()
 
-    def _on_recordings_recovered(self, paths) -> None:
-        names = "\n".join(p.name for p in paths[:3])
-        if len(paths) > 3:
-            names += f"\n외 {len(paths) - 3}개"
-        Toast.show_text(f"지난번에 저장을 마치지 못한 녹화를 남겨 두었습니다\n{paths[0].parent}\n{names}",
+    def _on_recordings_recovered(self, found) -> None:
+        notes = {"whole": "", "partial": " · 끝부분이 없을 수 있음", "damaged": " · 열리지 않을 수 있음"}
+        lines = [f"{path.name}{notes[state]}" for path, state in found[:3]]
+        if len(found) > 3:
+            lines.append(f"외 {len(found) - 3}개")
+        first = found[0][0]
+        Toast.show_text("지난번에 마치지 못한 녹화를 남겨 두었습니다\n" + "\n".join([str(first.parent), *lines]),
                         duration_ms=8000)
-        reveal_in_explorer(paths[0])
+        reveal_in_explorer(first)
 
     def _on_recording_failed(self, message: str, kept=None) -> None:
         self._record_mode = None
@@ -1014,7 +1025,8 @@ class SsakKimchiApp:
         """녹화 중이면 저장할지 묻는다. 지금 종료해도 되면 True."""
         if not self._recorder.is_active():
             return True
-        if self._quit_after_recording:
+        converting = self._recorder.is_converting()
+        if self._quit_after_recording and not converting:
             Toast.show_text("녹화를 저장하고 있습니다 · 끝나면 종료합니다", duration_ms=2000)
             return False
         if self._quit_prompt_open:
@@ -1028,6 +1040,13 @@ class SsakKimchiApp:
                                else "지금까지 녹화한 내용을 저장하고 앱을 종료할까요?")
         save = box.addButton("저장하고 종료", QMessageBox.AcceptRole)
         stay = box.addButton("종료하지 않기" if saving else "계속 녹화", QMessageBox.RejectRole)
+        # 변환은 오래 걸리거나 멈출 수 있으므로, 원본만 남기고 나갈 길을 둔다.
+        leave = None
+        if converting:
+            box.setText("녹화를 GIF로 바꾸는 중입니다")
+            box.setInformativeText("변환이 끝나면 앱을 종료할까요?\n기다리지 않으면 원본 영상을 남기고, "
+                                   "다음에 켤 때 저장 폴더에 두고 알려 드립니다.")
+            leave = box.addButton("원본 영상만 남기고 종료", QMessageBox.DestructiveRole)
         box.setDefaultButton(save)
         box.setEscapeButton(stay)
         box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
@@ -1037,6 +1056,8 @@ class SsakKimchiApp:
             box.exec()
         finally:
             self._quit_prompt_open = False
+        if leave is not None and box.clickedButton() is leave:
+            return True
         if box.clickedButton() is not save:
             return False
         if not self._recorder.is_active():  # 묻는 동안 저장이 끝났다
@@ -1090,7 +1111,9 @@ class SsakKimchiApp:
         QApplication.quit()
 
     def _show_exit_ad(self) -> None:
-        from .exit_ad import ExitAdDialog, BANNER_ENABLED, _cfg
+        from .exit_ad import ExitAdDialog, BANNER_ENABLED, _cfg, forget_remote_banner
+        if not should_auto_check(load_alert_prefs(update_prefs_path())):
+            forget_remote_banner()  # 켠 뒤에 자동 확인을 껐을 때
         if not _cfg('enabled', BANNER_ENABLED):
             return
         dlg = ExitAdDialog()
