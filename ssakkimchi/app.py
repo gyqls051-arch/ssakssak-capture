@@ -177,11 +177,6 @@ class SsakKimchiApp:
         self._update_client.recover()
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
         self._check_updates_at_start()
-        if should_auto_check(load_alert_prefs(update_prefs_path())):
-            # 종료 배너의 원격 오버라이드 (promo.json) — 시작 시 미리 받아둔다.
-            # 자동 확인을 껐으면 사용 중지 확인 한 번 말고는 접속하지 않는다.
-            from .exit_ad import fetch_remote_banner
-            fetch_remote_banner("capture")
 
     # 리포 루트의 version.json (raw.githubusercontent — 무료, CI가 태그 릴리스 때 갱신)
     VERSION_INFO_URL = (
@@ -1201,10 +1196,8 @@ class SsakKimchiApp:
         QApplication.quit()
 
     def _show_exit_ad(self) -> None:
-        from .exit_ad import ExitAdDialog, BANNER_ENABLED, _cfg, forget_remote_banner
-        if not should_auto_check(load_alert_prefs(update_prefs_path())):
-            forget_remote_banner()  # 켠 뒤에 자동 확인을 껐을 때
-        if not _cfg('enabled', BANNER_ENABLED):
+        from .exit_ad import ExitAdDialog, BANNER_ENABLED
+        if not BANNER_ENABLED:
             return
         dlg = ExitAdDialog()
         dlg.exec()
