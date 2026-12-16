@@ -99,9 +99,16 @@ def _creation_flags() -> int:
 
 def _recording_is_readable(path: Optional[Path]) -> bool:
     """Decode one tiny frame before reporting completion (runs on the stop worker)."""
+    return bool(_shows_a_frame(path))
+
+
+def _shows_a_frame(path: Optional[Path]) -> Optional[bool]:
+    """첫 장면이 풀리는지. ffmpeg를 돌리지 못해 알 수 없으면 None."""
     ffmpeg = find_ffmpeg()
-    if path is None or not path.is_file() or not path.stat().st_size or not ffmpeg:
+    if path is None or not path.is_file() or not path.stat().st_size:
         return False
+    if not ffmpeg:
+        return None
     try:
         result = subprocess.run(
             [str(ffmpeg), "-v", "error", "-xerror", "-nostdin", "-i", str(path),
@@ -111,7 +118,30 @@ def _recording_is_readable(path: Optional[Path]) -> bool:
         )
         return result.returncode == 0 and len(result.stdout) == 4
     except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _has_no_video(path: Path) -> bool:
+    """비었거나 머리 부분만 있는 MP4인지 (인코더가 첫 장면을 쓰기 전에 꺼진 것). 조금이라도 모르는 내용이면 False."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            at = 0
+            while at < size:
+                f.seek(at)
+                head = f.read(8)
+                if len(head) < 8:
+                    return False
+                length, kind = struct.unpack(">I4s", head)
+                if length < 8 or at + length > size:
+                    return False
+                empty = length == 8 or (kind in (b"free", b"skip") and length <= 1024)
+                if kind not in (b"ftyp", b"moov") and not (empty and kind in (b"free", b"skip", b"wide", b"mdat")):
+                    return False
+                at += length
+    except OSError:
         return False
+    return True
 
 
 def _mp4_seconds(path: Path) -> float:
@@ -164,11 +194,9 @@ def _same_length(a: float, b: float) -> bool:
 
 def _video_state(path: Path) -> str:
     """whole: 끝까지 읽힘 · partial: 앞부분만 읽히거나 확인하지 못함 · damaged: 열리지 않음"""
-    ffmpeg = find_ffmpeg()
-    if not ffmpeg:
-        return "partial"
-    if not _recording_is_readable(path):
-        return "damaged"
+    opens = _shows_a_frame(path)
+    if not opens:
+        return "partial" if opens is None else "damaged"
     expected = _mp4_seconds(path)
     whole = expected and _same_length(expected, _readable_seconds(path))
     return "whole" if whole else "partial"
@@ -177,14 +205,22 @@ def _video_state(path: Path) -> str:
 def _run_check(*args: str) -> Optional[bytes]:
     """번들 ffmpeg를 돌려 출력을 돌려준다. 오류가 하나라도 있으면 None."""
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             [str(find_ffmpeg()), "-v", "error", "-xerror", "-nostdin", "-progress", "pipe:1", *args],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=CHECK_TIMEOUT_S, creationflags=_creation_flags(),
+            creationflags=_creation_flags(),
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return None
-    return result.stdout if result.returncode == 0 else None
+    # 앱이 꺼지면 함께 끝나야 다음 실행이 같은 파일을 다시 묶을 때 겹치지 않는다.
+    _job_assign_pid(proc.pid)
+    try:
+        out, _ = proc.communicate(timeout=CHECK_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        return None
+    return out if proc.returncode == 0 else None
 
 
 def _readable_seconds(path: Path) -> float:
@@ -397,8 +433,8 @@ def _recover(session: Session) -> list[tuple[Path, str]]:
             elif not src.parent.exists():
                 waiting.append(src)  # 뽑아 둔 드라이브일 수 있다
             return
-        if src.stat().st_size == 0:
-            _discard(src)  # 녹화를 시작하며 만든 빈 파일
+        if _has_no_video(src):
+            _discard(src)  # 녹화를 시작하며 만든 빈 파일이거나 머리 부분뿐이다
             return
         placed = _already_moved(src, session)
         if placed is not None:
@@ -562,14 +598,14 @@ class _GifConvertWorker(QThread):
 
 class _MoveWorker(QThread):
     """영상을 저장 폴더로 옮긴다. 다른 드라이브면 긴 복사가 되므로 화면 스레드 밖에서 한다."""
-    done = Signal(object)
+    done = Signal(object)  # 둔 위치. 녹화된 내용이 없어 치웠으면 None
 
-    def __init__(self, src: Path, place: Callable[[Path], Path]) -> None:
+    def __init__(self, src: Path, place: Callable[[Path], Optional[Path]]) -> None:
         super().__init__()
         self._src, self._place = src, place
 
     def run(self) -> None:
-        final = self._src
+        final: Optional[Path] = self._src
         try:
             final = self._place(self._src)
         except Exception:
@@ -586,6 +622,7 @@ class RecordingController(QObject):
       kept는 온전한지 확신할 수 없어 함께 남긴 원본의 위치 또는 None
     - failed(message, kept): 어느 단계에서든 실패. kept는 남긴 영상의 위치 또는 None
     - recovered([(path, 상태)]): 지난 실행이 남긴 영상을 저장 폴더에 둠
+    - rescuing: 녹화가 스스로 끊겨, 남은 영상을 확인하고 다시 묶기 시작함
     """
 
     started = Signal()
@@ -593,6 +630,7 @@ class RecordingController(QObject):
     finished = Signal(object, str, object)
     failed = Signal(str, object)
     recovered = Signal(object)
+    rescuing = Signal()
     _async_done = Signal(bool)
 
     def __init__(self) -> None:
@@ -615,6 +653,10 @@ class RecordingController(QObject):
         self._earlier: list[tuple[Session, Path, Optional[Path]]] = []
         # 녹화 도중 인코더가 꺼져 따로 남은 앞부분 영상. finished나 failed가 올 때 읽는다.
         self.earlier_videos: list[Path] = []
+        # 남겼지만 열리지 않는 조각. earlier_videos나 kept에는 넣지 않는다.
+        self.broken_videos: list[Path] = []
+        # 열리지만 이번에 다시 묶지 못한 영상. 기록에 남아 다음 실행 때 다시 한다.
+        self.unfinished_videos: list[Path] = []
         self._elapsed = 0
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -663,6 +705,7 @@ class RecordingController(QObject):
         self._mode = mode
         self._region = region
         self._earlier, self.earlier_videos = [], []
+        self.broken_videos, self.unfinished_videos = [], []
 
         try:
             target_dir = captures_dir()
@@ -788,7 +831,7 @@ class RecordingController(QObject):
         """다음 인코더가 쓸 파일을 정한다. 이미 쓴 내용이 있으면 덮어쓰지 않게 따로 남기고 새 파일을 쓴다."""
         session, path, final_dir = self._session, self._mp4_path, self._final_dir
         try:
-            if not path.exists() or not path.stat().st_size:
+            if not path.exists() or _has_no_video(path):
                 return True
         except OSError:
             pass  # 알 수 없으면 내용이 있다고 본다
@@ -802,18 +845,19 @@ class RecordingController(QObject):
         return True
 
     def _settle_earlier(self, then: Callable[[], None]) -> None:
-        """인코더가 바뀌기 전에 녹화한 영상도 저장 폴더로 옮긴 뒤 then을 부른다."""
+        """인코더가 바뀌기 전에 녹화한 영상도 확인해 저장 폴더로 옮긴 뒤 then을 부른다."""
         if not self._earlier:
             then()
             return
         self._session, self._mp4_path, self._final_dir = self._earlier.pop(0)
 
-        def moved(path: Path) -> None:
-            self._close_session(path)
-            self.earlier_videos.append(path)
+        def moved(path: Optional[Path]) -> None:
+            self._close_session(*filter(None, [path]))
+            if path is not None and path not in self.broken_videos:
+                self.earlier_videos.append(path)
             self._settle_earlier(then)
 
-        self._move(self._mp4_path, moved)
+        self._move(self._mp4_path, moved, self._rescue)
 
     def stop(self) -> None:
         """비차단 graceful stop. wait()는 데몬 스레드로.
@@ -915,10 +959,43 @@ class RecordingController(QObject):
             log.exception("moving %s to the captures folder failed", src)
             return src
 
-    def _move(self, src: Path, report: Callable[[Path], None]) -> None:
+    def _rescue(self, src: Path) -> Optional[Path]:
+        """정상으로 끝나지 않은 녹화를 확인하고 저장 폴더로 옮긴다. 뒤에서 돈다.
+
+        조각으로 끝난 영상은 길이 정보가 없어 보통 MP4로 다시 묶는다. 끝까지 읽히는데도 묶지 못하면
+        (용량 부족 등) 작업 파일과 기록을 그대로 두어 다음 실행이 다시 한다. 원본 조각은 _place가
+        다시 묶은 파일이 제자리에 있는 것을 확인한 뒤에만 지운다."""
+        if _has_no_video(src):
+            _discard(src)
+            return None
+        # 길이가 적힌 파일은 정상으로 마무리된 것이다. 긴 영상을 끝까지 풀어 보지 않는다.
+        opens = _shows_a_frame(src)
+        state = "whole" if _mp4_seconds(src) and opens is not False else _video_state(src)
+        if state == "damaged":
+            self.broken_videos.append(src)
+        repacked = _repack(src, self._session) if state == "partial" else None
+        if state == "partial" and repacked is None and (opens is None or _readable_seconds(src)):
+            self.unfinished_videos.append(src)
+            return src
+        kind = "record" if state == "whole" or repacked else KINDS[state]
+        try:
+            final = _place(repacked or src, kind, self._final_dir or src.parent, self._session,
+                           stands_for=src if repacked else None)
+        except OSError:
+            log.exception("moving %s to the captures folder failed", src)
+            if repacked is not None:
+                _discard(repacked)
+                self.unfinished_videos.append(src)
+            return src
+        if state == "damaged":
+            self.broken_videos[-1] = final
+        return final
+
+    def _move(self, src: Path, report: Callable[[Optional[Path]], None],
+              place: Optional[Callable[[Path], Optional[Path]]] = None) -> None:
         """뒤에서 옮기고, 끝나면 화면 스레드에서 report(최종 위치)를 부른다."""
         self._after_move = report
-        self._mover = _MoveWorker(src, self._move_to_final)
+        self._mover = _MoveWorker(src, place or self._move_to_final)
         self._mover.done.connect(self._on_moved)
         self._mover.start()
 
@@ -933,6 +1010,8 @@ class RecordingController(QObject):
         """실패를 알린다. 녹화한 영상이 있으면 저장 폴더에 남기고 위치를 함께 보낸다."""
         def report(kept: Optional[Path]) -> None:
             self._close_session(*filter(None, [kept]))
+            if kept in self.broken_videos:
+                kept = None
             self._settle_earlier(lambda: self.failed.emit(message, kept))
 
         src = self._mp4_path
@@ -940,13 +1019,14 @@ class RecordingController(QObject):
             if src is None or not src.exists():
                 report(None)
                 return
-            if not src.stat().st_size:
+            if _has_no_video(src):
                 _discard(src)
                 report(None)
                 return
         except OSError:
             log.exception("checking %s failed", src)
-        self._move(src, report)
+        self.rescuing.emit()
+        self._move(src, report, self._rescue)
 
     def _after_ffmpeg_stop(self) -> None:
         if self._mp4_path is None or not self._mp4_path.exists():

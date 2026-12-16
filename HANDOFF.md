@@ -43,7 +43,7 @@ DEVELOPMENT_PLAN.md §8 매트릭스 중 자동화로 검증 못 한 2건:
 - (여유 되면) 부분 캡처 결과 가장자리 픽셀, HW 인코더 임시 차단 후 h264_mf 녹화
 
 빌드+기동 스모크는 완료됨 (프로즌 빌드 v1.0.4 "entering event loop" 확인, 2026-07-09).
-⚠ 재빌드 시 버전 bump는 **2곳**: `ssakkimchi/version.py` + `tools/installer.iss`(MyAppVersion 하드코딩).
+⚠ 버전을 올릴 곳과 공개 순서는 [docs/release.md](docs/release.md). 빠뜨리면 `tools/check_versions.py`가 실패한다.
 
 ## ⏭️ 다음 할 일 2 — 종료 배너 (사용자가 이미지+링크 줄 예정)
 
@@ -51,7 +51,7 @@ DEVELOPMENT_PLAN.md §8 매트릭스 중 자동화로 검증 못 한 2건:
 2. **링크**: `ssakkimchi/exit_ad.py` 맨 위에서 `BANNER_URL = "<받은 링크>"`.
    - 싹싹김치 자체 배너로 갈 거면 `BANNER_TITLE / BANNER_SUBTITLE / BANNER_DESC / BANNER_BUTTON / BANNER_ACCENT` 도 수정.
    - 배너 끄려면 `BANNER_ENABLED = False`. 클릭/버튼 없는 단순 배너는 `BANNER_URL = ""`.
-3. 재빌드 → 릴리즈 재첨부(`gh release upload vX.Y.Z <exe> --clobber`). 상세는 [assets/README.txt](assets/README.txt).
+3. 재빌드 → 릴리즈 재첨부(`gh release upload vX.Y.Z <exe> --clobber`). 상세는 [docs/exit-banner.txt](docs/exit-banner.txt).
 
 ## 📌 확정된 방향 (뒤집지 말 것)
 

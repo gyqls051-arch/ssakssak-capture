@@ -9,6 +9,7 @@ from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from . import ui
+from .capture_core import active_screen_info
 from .capture_exclude import exclude_from_capture
 from .capture_preview import CapturePreview
 from .capture_storage import save_image
@@ -157,6 +158,7 @@ class SsakKimchiApp:
         self._recorder.progress.connect(self._record_pill.update_elapsed)
         self._recorder.finished.connect(self._on_recording_finished)
         self._recorder.failed.connect(self._on_recording_failed)
+        self._recorder.rescuing.connect(self._record_pill.show_saving)
         self._recorder.recovered.connect(self._on_recordings_recovered)
         self._record_pill.stop_clicked.connect(self._stop_recording)
 
@@ -166,7 +168,7 @@ class SsakKimchiApp:
         self._recorder.recover_leftovers()
         self._dock.show_anchored()
         self._sync_prtsc_route()
-        if not self._hotkeys.start(self._current_hotkey_bindings()):
+        if not self._apply_hotkeys(self._current_hotkey_bindings()):
             Toast.show_text(
                 "전역 단축키 등록 실패 — 도크/트레이로 이용해 주세요", duration_ms=3200
             )
@@ -406,7 +408,7 @@ class SsakKimchiApp:
             Toast.show_text("PrtSc 설정을 바꾸지 못했습니다 · 원래 설정은 그대로입니다", duration_ms=3000)
             return
         self._save_data()
-        hk_ok = self._hotkeys.restart(hotkeys)
+        hk_ok = self._apply_hotkeys(hotkeys)
         if not hk_ok:
             Toast.show_text(
                 "PrtSc 설정은 변경됐지만 단축키 등록 실패 — 단축키 설정에서 재시도",
@@ -451,7 +453,7 @@ class SsakKimchiApp:
                 hotkeys[action] = defaults.get(action, "")
         settings.pop("prtsc_original", None)
         self._save_data()
-        hk_ok = self._hotkeys.restart(hotkeys)
+        hk_ok = self._apply_hotkeys(hotkeys)
         # 사용자가 명시적으로 되돌렸으므로 안전망 복원은 더 할 필요 없음.
         self._prtsc_taken_over = False
         self._prtsc_restored = True
@@ -513,6 +515,12 @@ class SsakKimchiApp:
         if handler:
             handler()
 
+    def _apply_hotkeys(self, bindings: dict) -> bool:
+        """전역 단축키를 다시 등록하고, 실제로 등록된 것만 트레이 메뉴에 적는다."""
+        ok = self._hotkeys.restart(bindings)
+        self._tray.set_hotkeys(self._hotkeys.registered)
+        return ok
+
     def open_hotkey_dialog(self) -> None:
         current = dict(self._current_hotkey_bindings())
         dlg = HotkeyDialog(current, self._settings_dialog)
@@ -523,7 +531,7 @@ class SsakKimchiApp:
         settings["hotkeys"] = new_bindings
         saved = self._save_data()
         route_ok = self._sync_prtsc_route()
-        if self._hotkeys.restart(new_bindings):
+        if self._apply_hotkeys(new_bindings):
             if self._hotkeys.rejected:
                 Toast.show_text(self._rejected_hotkeys_text(), duration_ms=4000)
             elif not route_ok:
@@ -641,8 +649,21 @@ class SsakKimchiApp:
         # record/gif/scroll은 rect만 필요해서 라이브 화면 유지
         ov.begin(freeze=mode in ("region", "ocr"))
 
+    def _selection_would_be_filmed(self, every_screen: bool = False) -> bool:
+        """고르는 화면을 녹화에서 뺄 수 없는 Windows(10 2004 미만)면, 녹화 중인 모니터에서는 열지 않는다."""
+        if not self._recorder.is_active() or self._recorder.is_saving():
+            return False
+        region, screen = self._record_region_rect, active_screen_info()[1]
+        if not every_screen and region is not None and not screen.intersects(region):
+            return False
+        if exclude_from_capture(self._shared_region_overlay):
+            return False
+        Toast.show_text("고르는 화면이 녹화에 찍히므로 열지 않았습니다 · 녹화를 멈춘 뒤 다시 해 주세요",
+                        duration_ms=2600)
+        return True
+
     def start_region_capture(self) -> None:
-        if self._update_installing:
+        if self._update_installing or self._selection_would_be_filmed():
             return
         if self._color_active:
             self._stop_color_pick()
@@ -714,7 +735,7 @@ class SsakKimchiApp:
         self._deliver_capture(img, kind="full", label="전체 캡처 저장 완료")
 
     def start_window_capture(self) -> None:
-        if self._update_installing:
+        if self._update_installing or self._selection_would_be_filmed(every_screen=True):
             return
         if self._color_active:
             self._stop_color_pick()
@@ -726,7 +747,7 @@ class SsakKimchiApp:
         self._deliver_capture(image, kind="window", label="창 캡처 저장 완료")
 
     def start_distance_measure(self) -> None:
-        if self._update_installing:
+        if self._update_installing or self._selection_would_be_filmed():
             return
         if self._color_active:
             self._stop_color_pick()
@@ -740,7 +761,7 @@ class SsakKimchiApp:
         Toast.show_text(f"{text} · 복사했습니다", done=True)
 
     def start_scroll_capture(self) -> None:
-        if self._update_installing:
+        if self._update_installing or self._selection_would_be_filmed():
             return
         if self._color_active:
             self._stop_color_pick()
@@ -786,7 +807,7 @@ class SsakKimchiApp:
         Toast.show_text(reason, duration_ms=2600)
 
     def start_ocr_capture(self) -> None:
-        if self._update_installing:
+        if self._update_installing or self._selection_would_be_filmed():
             return
         if not ocr_available():
             Toast.show_text("이 시스템에서 Windows OCR을 사용할 수 없습니다")
@@ -930,15 +951,27 @@ class SsakKimchiApp:
             where = f"\n지정한 폴더를 쓸 수 없어 다른 곳에 저장됨: {Path(path).parent}"
         if kept is not None:
             where += f"\nGIF가 온전한지 확신할 수 없어 원본 영상도 남겼습니다: {kept}"
-        earlier = self._recorder.earlier_videos
+        earlier, broken = self._recorder.earlier_videos, self._left_over_videos_text()
         if earlier:
             where += (f"\n녹화 도중 인코더가 바뀌어 영상이 {1 + len(earlier)}개입니다. 앞부분: "
                       + ", ".join(map(str, earlier)))
+        where += broken
         Toast.show_text(f"{label}\n{Path(path).name}{where}",
-                        duration_ms=8000 if kept or earlier else 4000 if where else 2600, done=True)
+                        duration_ms=8000 if kept or earlier or broken else 4000 if where else 2600, done=True)
         reveal_in_explorer(Path(path))
         if self._quit_after_recording:
             self.quit()
+
+    def _left_over_videos_text(self) -> str:
+        """열리지 않는 조각과 아직 다시 묶지 못한 영상을 정상 영상과 나누어 알린다."""
+        text = ""
+        if self._recorder.broken_videos:
+            text += ("\n열리지 않는 조각은 영상으로 쓸 수 없지만 지우지 않고 남겼습니다: "
+                     + ", ".join(map(str, self._recorder.broken_videos)))
+        if self._recorder.unfinished_videos:
+            text += ("\n길이 정보를 바로잡지 못한 영상이 있습니다. 다음에 켤 때 다시 합니다: "
+                     + ", ".join(map(str, self._recorder.unfinished_videos)))
+        return text
 
     def _on_recordings_recovered(self, found) -> None:
         notes = {"whole": "", "partial": " · 끝부분이 없을 수 있음", "damaged": " · 열리지 않을 수 있음",
@@ -968,14 +1001,19 @@ class SsakKimchiApp:
         earlier = self._recorder.earlier_videos
         if earlier:
             message += "\n인코더가 바뀌기 전에 녹화한 영상도 남겨 두었습니다: " + ", ".join(map(str, earlier))
+        leftovers = self._left_over_videos_text()
+        message += leftovers
         if self._quit_after_recording:
             # 저장하고 종료하기로 했는데 저장하지 못했으므로, 조용히 꺼지지 않고 알린다.
             self._quit_after_recording = False
             message += "\n종료하지 않았습니다"
-        Toast.show_text(message, duration_ms=8000 if kept or earlier else 3200)
+        Toast.show_text(message, duration_ms=8000 if kept or earlier or leftovers else 3200)
 
     def start_color_pick(self) -> None:
         if self._update_installing:
+            return
+        if self._selection_would_be_filmed():
+            self._dock.set_active("color", False)  # 누르면서 켜진 단추를 되돌린다
             return
         if self._dock.is_tucked():
             self._dock.peek()

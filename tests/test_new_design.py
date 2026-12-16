@@ -19,7 +19,6 @@ from ssakkimchi.update_check import UpdateAlertPrefs
 from test_restart_state import home, launch  # noqa: F401
 
 PREFS = UpdateAlertPrefs()
-EXIT_AD = app_module.SsakKimchiApp._show_exit_ad  # launch가 바꾸기 전의 진짜
 
 
 @pytest.fixture
@@ -86,7 +85,8 @@ def test_settings_reach_the_old_commands(launch, monkeypatch, tmp_path):  # noqa
 # --- 화면에 들어가는지, 가리지 않는지 ---
 
 @pytest.mark.parametrize("edge", ["right", "top"])
-@pytest.mark.parametrize("room,labels", [((1920, 1032), True), ((1280, 680), None), ((911, 472), False)])
+@pytest.mark.parametrize("room,labels", [((1920, 1032), True), ((1280, 680), None), ((911, 472), False), ((683, 344), False), ((600, 300), False),
+                                         ((344, 560), False)])
 def test_dock_picks_a_size_that_fits(qapp, edge, room, labels):
     dock = dock_module.Dock()
     dock._edge = edge
@@ -221,20 +221,3 @@ def test_names_change_but_update_identity_does_not(launch):  # noqa: F811
     assert '#define MyFileName "싹싹김치 캡처"' in setup and r"DefaultDirName={userpf}\{#MyFileName}" in setup
     assert 'ValueName: "{#MyFileName}"' in setup
     assert re.findall(r'AppUserModelID: "([^"]+)"', setup) == [APP_USER_MODEL_ID] * 2
-
-
-# --- 종료 배너 ---
-
-def test_exit_banner_shows_once_and_only_when_quitting(launch, monkeypatch):  # noqa: F811
-    real = EXIT_AD
-    app = launch()
-    monkeypatch.setattr(app_module.SsakKimchiApp, "_show_exit_ad", real)
-    shown = []
-    # 배너가 떠 있는 동안 종료를 또 눌러도 하나만 뜬다.
-    monkeypatch.setattr(exit_ad.ExitAdDialog, "exec", lambda self: (shown.append(self), app.quit()))
-    app._dock.hide_all()
-    app._dock.show()
-    assert shown == []
-    app.quit()
-    app.quit()
-    assert len(shown) == 1

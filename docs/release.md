@@ -1,0 +1,21 @@
+# 공개 순서
+
+`version.json`은 이미 설치된 앱이 읽습니다. 새 설치 파일이 공개된 뒤 **맨 마지막에** 바꿉니다. 먼저 바꾸면 받을 파일이 없는 버전을 알리게 됩니다.
+
+1. **버전 올리기.** 아래를 같은 번호로 바꿉니다.
+   - `ssakkimchi/version.py`: `VERSION`, `BUILD_DATE`
+   - `tools/installer.iss`: `MyAppVersion`
+   - `version_info.txt`: `filevers`, `prodvers`, `FileVersion`, `ProductVersion`
+   - `CHANGELOG.md`: "다음 버전" 제목을 새 번호와 날짜로
+2. **확인.** `python tools/check_versions.py`와 전체 시험(`python -m pytest tests`)을 돌립니다. 한 곳이라도 빠지면 검사가 실패하고, `package.bat`도 시작하지 않습니다.
+3. **빌드해서 켜 보기.** `package.bat` → `dist/`의 설치 파일을 설치하고 캡처와 녹화를 한 번씩 해 봅니다.
+4. **main에 합치고 태그 올리기.** `v1.2.3`처럼 버전과 같은 이름이어야 합니다. GitHub Actions가 다시 빌드합니다.
+5. **공개.**
+   - 서명 값이 모두 있으면 Actions가 릴리스를 공개하고 `version.json`까지 바꿉니다. 6번은 확인만 합니다.
+   - 서명 값이 없으면 **공개되지 않은 초안**만 생깁니다. 설치 파일을 확인하고 직접 공개합니다. 공홈이 쓰는 `Setup_SsakKimchiCapture.exe`와 `SsakKimchiCapture_portable.zip`도 붙어 있어야 합니다.
+6. **`version.json` 바꾸기.** 공개한 릴리스에서 설치 파일을 내려받아 그 파일의 SHA-256을 씁니다. 내 PC에서 만든 파일은 해시가 다릅니다.
+   - `latest_version`, `release_tag`, `sha256`, `release_notes`
+   - `python tools/check_versions.py --published <내려받은 Setup_SsakKimchiCapture_1.2.3.exe>`가 통과하면 main에 올립니다.
+7. **공개 뒤 확인.** 이전 버전 앱에서 설정 → "지금 확인"을 눌러 새 버전 안내가 나오는지 봅니다.
+
+`version_info.txt`와 `tools/installer.iss`의 제품 이름 `SsakSsak Capture`, 설치 ID, 실행 파일 이름은 바꾸지 않습니다. 설치된 앱의 업데이트가 끊깁니다.

@@ -28,7 +28,13 @@ def die_first(monkeypatch, *limits):
     monkeypatch.setattr(recording, "available_encoders", lambda: ("libopenh264", "mpeg4", "mpeg4"))
 
 
+def steady(item):
+    """PC가 바빠 ffmpeg가 늦게 떠도, 일찍 꺼진 것으로 보는 시간(2초)을 넘기지 않게 한다."""
+    item.progress.connect(lambda _s: setattr(item, "_elapsed", min(item._elapsed, 1)))
+
+
 def run(item, qapp, mode, seconds):
+    steady(item)
     assert item.start(recording.RecordRegion(0, 0, 320, 240), mode=mode) is None
     pump(qapp, lambda: item.events, seconds)
     item.stop()
@@ -70,6 +76,7 @@ def test_empty_output_is_not_kept_or_told(recorder, monkeypatch, qapp):  # noqa:
 @needs_ffmpeg
 def test_video_before_the_restart_survives_quitting(recorder, monkeypatch, qapp):  # noqa: F811
     die_first(monkeypatch, 1.5)
+    steady(recorder)
     assert recorder.start(recording.RecordRegion(0, 0, 320, 240), mode="mp4") is None
     pump(qapp, seconds=4)
     recorder.cancel()
@@ -80,6 +87,7 @@ def test_video_before_the_restart_survives_quitting(recorder, monkeypatch, qapp)
 @needs_ffmpeg
 def test_no_room_for_a_new_file_keeps_the_first_video(recorder, monkeypatch, qapp):  # noqa: F811
     die_first(monkeypatch, 1.5)
+    steady(recorder)
     assert recorder.start(recording.RecordRegion(0, 0, 320, 240), mode="mp4") is None
     real = Path.open
 

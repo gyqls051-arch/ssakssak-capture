@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_versions
 from ffmpeg_guard import ensure_ffmpeg, verify_ffmpeg
 
 
@@ -208,6 +209,9 @@ def sign_artifact(artifact: Path) -> None:
 def main() -> int:
     _configure_stdio()
     try:
+        wrong = check_versions.problems()
+        if wrong:
+            raise RuntimeError("버전이 서로 다름 (docs/release.md)\n  " + "\n  ".join(wrong))
         if "--prepare-only" in sys.argv:
             ensure_ffmpeg(FFMPEG_PATH, log)
             run_pyinstaller()
