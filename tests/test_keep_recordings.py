@@ -67,7 +67,16 @@ def names(folder):
     return sorted(p.name for p in folder.iterdir())
 
 
+def wait_for(item, seconds=15):
+    """저장 폴더로 옮기는 일은 뒤에서 한다."""
+    end = time.monotonic() + seconds
+    while not (item.done or item.errors) and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(.005)
+
+
 def assert_kept(item, clip):
+    wait_for(item)
     (message, kept), = item.errors
     assert item.done == [] and message
     assert kept.read_bytes() == clip and recording._recording_is_readable(kept)
@@ -394,7 +403,7 @@ def test_start_moves_leftovers_and_tells_where(launch, home, monkeypatch, tmp_pa
     converting, broken = recording.RecordingController(), recording.RecordingController()
     converting._open_session("gif", captures, captures)         # 변환 중 꺼짐
     converting._mp4_path.write_bytes(clip)
-    for ext in ("gif", "palette.png"):
+    for ext in ("gif", "colors.png"):
         converting._session.temp(captures, ext).write_bytes(b"half")
     broken._open_session("mp4", work, captures)                 # 열리지 않는 영상
     broken._mp4_path.write_bytes(clip[:len(clip) // 2])

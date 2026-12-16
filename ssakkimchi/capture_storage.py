@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -20,11 +21,16 @@ def save_image(image: QImage, kind: str = "capture") -> Optional[Path]:
         return None
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     safe_kind = "".join(c for c in kind if c.isalnum() or c in "-_")
-    path = base / f"{stamp}_{safe_kind}.png"
-    counter = 1
-    while path.exists():
-        path = base / f"{stamp}_{safe_kind}_{counter}.png"
-        counter += 1
+    while True:
+        # 꼬리가 있어 1.0.7 이하가 같은 초에 저장해도 겹치지 않는다. 빈 파일로 이름을 먼저 차지한다.
+        path = base / f"{stamp}_{safe_kind}_{uuid.uuid4().hex[:6]}.png"
+        try:
+            path.open("xb").close()
+            break
+        except FileExistsError:
+            continue
+        except OSError:
+            return None
     if image.save(str(path), "PNG"):
         return path
     try:

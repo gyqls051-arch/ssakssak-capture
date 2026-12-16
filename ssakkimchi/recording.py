@@ -12,15 +12,18 @@
 
 파일을 지우는 규칙
 - 지울 수 있는 것은 recording_journal에 적혀 있고 이름에 그 녹화의 고유 번호가 든 작업 파일뿐이다.
-- 원본 영상은 저장 폴더의 최종 이름으로 놓인 GIF를 다시 끝까지 읽어 본 뒤에만 지운다.
-  조금이라도 다르면 GIF와 원본을 함께 남긴다. 종료를 묻는 창이 떠 있는 동안에도 지우지 않는다.
+- 원본 영상은 지우기 바로 전에 최종 파일이 우리가 만든 바로 그 파일임을 내용으로 확인했을 때만 지운다
+  (_open_if_ours). 조금이라도 불명확하면 원본을 남기고 위치를 알린다. 두 벌이 남는 것은 괜찮다.
+  최종 이름으로 놓인 파일은 다시 지우지 않는다. 종료를 묻는 창이 떠 있는 동안에도 원본을 지우지 않는다.
 - 옮길 때는 어디로 옮기는지 먼저 적는다. 도중에 꺼져도 잃거나 두 벌이 되지 않는다.
 - 있는 파일 위에 덮어쓰지 않는다. 이름이 겹치면 다음 번호를 쓴다.
 """
 from __future__ import annotations
 
-import filecmp
+import _winapi
+import hashlib
 import itertools
+import msvcrt
 import os
 import shutil
 import struct
@@ -28,10 +31,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import BinaryIO, Callable, Optional
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
@@ -226,67 +230,109 @@ def _gif_state(path: Path, seconds: float = 0.0) -> str:
     return "whole" if length and (not seconds or _same_length(length, seconds)) else "partial"
 
 
+def _digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _open_if_ours(path: Path, digest: str) -> Optional[BinaryIO]:
+    """path의 내용이 digest와 같으면 열린 파일을, 아니거나 확인할 수 없으면 None을 돌려준다.
+
+    닫을 때까지 다른 프로그램은 읽기만 할 수 있다. 확인한 뒤 원본을 지우기 전에 바뀔 틈이 없다."""
+    for _ in range(3):
+        try:
+            # GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING
+            handle = _winapi.CreateFile(str(path), 0x80000000, 1, 0, 3, 0, 0)
+            break
+        except FileNotFoundError:
+            return None
+        except OSError:
+            time.sleep(0.2)  # 백신 등이 잠깐 잡고 있다
+    else:
+        return None
+    f = os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY), "rb")
+    try:
+        if digest and hashlib.file_digest(f, "sha256").hexdigest() == digest:
+            return f
+    except OSError:
+        pass
+    f.close()
+    return None
+
+
+def _discard_original(original: Path, final: Path, digest: str) -> bool:
+    """final이 우리가 만든 그 파일일 때만 original을 지운다. 확인하지 못하면 그대로 두고 False."""
+    proof = _open_if_ours(final, digest)
+    if proof is None:
+        log.warning("keeping %s: %s is not the file we made", original, final)
+        return False
+    with proof:
+        _discard(original)
+    return True
+
+
 def _names(session: Session, kind: str, ext: str, folder: Path):
-    """녹화를 시작한 시각으로 만든 이름. 겹치면 다음 번호."""
-    stem = f"{session.started:%Y-%m-%d_%H-%M-%S}_{kind}"
+    """녹화를 시작한 시각으로 만든 이름. 1.0.7 이하는 같은 시각의 이름에 덮어쓰므로 꼬리를 붙인다."""
+    stem = f"{session.started:%Y-%m-%d_%H-%M-%S}_{kind}_{session.id[:6]}"
     yield folder / f"{stem}.{ext}"
     for counter in itertools.count(1):
         yield folder / f"{stem}_{counter}.{ext}"
 
 
 def _place(src: Path, kind: str, folder: Path, session: Session, stands_for: Optional[Path] = None) -> Path:
-    """src를 folder의 새 이름으로 옮긴다. 있는 파일을 덮어쓰지 않는다. 실패하면 OSError, src는 그대로.
+    """src를 folder의 새 이름으로 옮긴다. 있는 파일을 덮어쓰지 않는다. 실패하면 OSError, 원본은 그대로.
 
-    stands_for: src가 다른 작업 파일을 다시 묶은 것이면 그 파일. 옮긴 기록을 그 이름으로 남긴다."""
-    key = stands_for or src
+    stands_for: src가 원본을 다시 묶은 것이면 그 원본. 옮긴 것을 확인한 뒤 원본까지 지운다."""
+    original = stands_for or src
 
-    def rename(source: Path) -> Path:
+    def rename(source: Path, digest: str) -> Path:
         for dst in _names(session, kind, src.suffix[1:], folder):
             if dst.exists():
                 continue
-            session.moved[key] = (dst, source)
+            session.moved[original] = (dst, source, digest)
             journal.save(session)
             try:
                 os.rename(source, dst)  # Windows에서는 dst가 있으면 실패한다 (os.replace는 덮어쓴다)
-                return dst
             except FileExistsError:
                 continue
             except OSError:
-                del session.moved[key]
+                del session.moved[original]
                 raise
+            if source != original and not _discard_original(original, dst, digest):
+                raise OSError(f"{dst} changed after it was saved")
+            return dst
 
     try:
-        return rename(src)
+        # 원본의 이름만 바꾸면 지울 것이 없으므로 내용을 읽지 않는다.
+        return rename(src, "" if src == original else _digest(src))
     except OSError:
-        if src.parent == folder:
+        if src.parent == folder or not src.exists():
             raise
-    # 다른 드라이브면 복사한다. 온전히 만들어진 뒤에만 src를 없앤다.
+    # 다른 드라이브면 복사한다.
     part = session.temp(folder, "part")
     try:
         shutil.copyfile(src, part)
         if part.stat().st_size != src.stat().st_size:
             raise OSError("incomplete copy")
-        dst = rename(part)
+        dst = rename(part, _digest(src))
     except OSError:
         _discard(part)
         raise
-    _discard(src)
+    if src != original:
+        _discard(src)
     return dst
 
 
 def _already_moved(src: Path, session: Session) -> Optional[Path]:
-    """지난 실행이 src의 사본을 제자리에 놓고, src를 지우기 전에 꺼졌으면 그 위치."""
-    dst, via = session.moved.get(src, (None, None))
-    if dst is None or via.exists() or not dst.is_file():
-        return None  # via가 남아 있으면 이름을 바꾸기 전이다. dst가 있어도 남의 파일이다.
-    if filecmp.cmp(src, dst, shallow=False):
-        return dst
-    return dst if _same_length(_mp4_seconds(dst), _readable_seconds(src)) \
-        and _video_state(dst) == "whole" else None
+    """지난 실행이 src의 사본을 제자리에 놓고 src를 지우기 전에 꺼졌으면, 마저 지우고 그 위치를 준다."""
+    dst, via, digest = session.moved.get(src, (None, None, ""))
+    if dst is None or via.exists():  # via가 남아 있으면 이름을 바꾸기 전이다
+        return None
+    return dst if _discard_original(src, dst, digest) else None
 
 
 def _discard(path: Path) -> None:
-    """작업 파일이나, 온전한 사본이 확인된 원본만 넘긴다."""
+    """작업 파일만 넘긴다. 원본 영상은 _discard_original로 지운다."""
     try:
         path.unlink(missing_ok=True)
     except (OSError, ValueError):
@@ -331,6 +377,7 @@ def recover_sessions(sessions: list[Session]) -> list[tuple[Path, str]]:
 def _recover(session: Session) -> list[tuple[Path, str]]:
     found: list[tuple[Path, str]] = []
     waiting: list[Path] = []
+    sources: list[str] = []  # 이번에 우리 눈으로 본 원본의 상태
     # 같은 녹화의 원본이 온전하면 그 길이로 GIF가 잘렸는지도 알 수 있다.
     seconds = max((_mp4_seconds(p) for p in session.files if p.suffix == ".mp4" and p.is_file()), default=0.0)
 
@@ -338,7 +385,7 @@ def _recover(session: Session) -> list[tuple[Path, str]]:
         return _gif_state(path, seconds) if path.suffix == ".gif" else _video_state(path)
 
     def settle(src: Path) -> None:
-        before, _via = session.moved.get(src, (None, None))
+        before = session.moved.get(src, (None,))[0]
         if not src.exists():
             if before is not None and before.is_file():
                 found.append((before, state_of(before)))  # 옮긴 뒤 알리기 전에 꺼졌다
@@ -359,7 +406,8 @@ def _recover(session: Session) -> list[tuple[Path, str]]:
             else:
                 placed = _place(src, KINDS[state], folder, session)
         found.append((placed, state))
-        _discard(src)  # 새 파일이 제자리에 놓인 뒤다
+        if src.suffix == ".mp4":
+            sources.append(state)
         if src.exists():
             waiting.append(src)  # 지우지 못했다. 옮긴 기록이 있으니 다음에 지우기만 한다
 
@@ -371,13 +419,14 @@ def _recover(session: Session) -> list[tuple[Path, str]]:
             waiting.append(src)
             found.append((src, "left"))
 
+    source_is_safe = any(state != "damaged" for state in sources)
     for temp in session.temps:
-        if temp in session.files:
+        if temp in session.files or not session.is_disposable(temp):
             continue
-        # 다 만든 GIF이거나 원본이 보이지 않으면, 중간 파일이라도 버리지 않는다.
-        if temp.suffix == ".gif" and temp.is_file():
+        # 다 만든 GIF이거나 열리는 원본을 보지 못했으면, 중간 파일이라도 버리지 않는다.
+        if temp.suffix == ".gif" and temp.is_file() and temp.stat().st_size:
             state = _gif_state(temp, seconds)
-            if (state == "whole" and seconds) or (state != "damaged" and not found):
+            if not source_is_safe or (state == "whole" and seconds):
                 try:
                     found.append((_place(temp, KINDS[state], captures_dir(), session), state))
                 except OSError:
@@ -396,7 +445,8 @@ def _recover(session: Session) -> list[tuple[Path, str]]:
 
 
 class _GifConvertWorker(QThread):
-    done = Signal(object, bool)  # (저장 폴더에 놓은 GIF, 원본을 지워도 된다고 확인했는지)
+    # (저장 폴더에 놓은 GIF, 우리가 만든 그 파일임을 확인하고 바뀌지 않게 열어 둔 파일 또는 None)
+    done = Signal(object, object)
     failed = Signal(str)
 
     def __init__(self, ffmpeg: str, src_mp4: Path, palette_png: Path, gif: Path,
@@ -407,8 +457,7 @@ class _GifConvertWorker(QThread):
         self._palette = palette_png
         self._gif = gif
         self._place = place
-        self._placed: Optional[Path] = None  # 저장 폴더에 놓은 GIF
-        self._seconds = 0.0
+        self._digest = ""
         self._current_proc: Optional[subprocess.Popen] = None
         self._cancelled = False
         self._limit_s = 600.0
@@ -469,28 +518,14 @@ class _GifConvertWorker(QThread):
             if not self._cancelled:
                 self.failed.emit(error)
             return
-        final, sure = self._gif, False
+        final, proof = self._gif, None
         try:
             final = self._place(self._gif)
-            # 옮기다 망가졌을 수 있으므로 최종 이름의 파일을 다시 읽어 본다.
-            sure = whole and final != self._gif and self._opens_to_the_end(final, self._seconds)
+            if whole and final != self._gif:
+                proof = _open_if_ours(final, self._digest)
         except Exception:
             log.exception("checking the saved gif failed")
-        if whole and final != self._gif:
-            self._placed = final
-        if self._cancelled:
-            self.take_back()
-            return
-        self.done.emit(final, sure)
-
-    def take_back(self) -> None:
-        """변환이 끝나는 순간에 취소됐다. 원본이 그대로 있으면 방금 만든 GIF를 거둔다."""
-        gif, self._placed = self._placed, None
-        try:
-            if gif is not None and self._src.stat().st_size:
-                _discard(gif)
-        except OSError:
-            pass  # 원본이 보이지 않으면 GIF를 남긴다
+        self.done.emit(final, proof)
 
     def _convert(self) -> tuple[str, bool]:
         """(실패 이유 또는 빈 문자열, 원본이 온전한지)"""
@@ -513,10 +548,28 @@ class _GifConvertWorker(QThread):
             return "", False
         if rc != 0:
             return "GIF 인코딩 실패", False
+        # 끝까지 열어 본 이 내용이 저장 폴더에 그대로 놓였는지를 나중에 확인한다.
+        self._digest = _digest(self._gif)
         if not self._opens_to_the_end(self._gif, seconds):
             return "만든 GIF가 끝까지 열리지 않음", False
-        self._seconds = seconds
         return "", _same_length(expected, seconds)
+
+
+class _MoveWorker(QThread):
+    """영상을 저장 폴더로 옮긴다. 다른 드라이브면 긴 복사가 되므로 화면 스레드 밖에서 한다."""
+    done = Signal(object)
+
+    def __init__(self, src: Path, place: Callable[[Path], Path]) -> None:
+        super().__init__()
+        self._src, self._place = src, place
+
+    def run(self) -> None:
+        final = self._src
+        try:
+            final = self._place(self._src)
+        except Exception:
+            log.exception("moving the recording failed")
+        self.done.emit(final)
 
 
 class RecordingController(QObject):
@@ -550,7 +603,9 @@ class RecordingController(QObject):
         self._final_dir: Optional[Path] = None
         self._gif_worker: Optional[_GifConvertWorker] = None
         self._hold = False          # 종료를 묻는 중: 원본을 지우지 않는다
-        self._held: Optional[tuple[Path, bool]] = None  # 그동안 끝난 변환의 결과
+        self._held: Optional[tuple[Path, Optional[BinaryIO]]] = None  # 그동안 끝난 변환의 결과
+        self._mover: Optional[_MoveWorker] = None
+        self._after_move: Callable[[Path], None] = lambda _path: None
         self._cancelled = False
         self._elapsed = 0
         self._tick = QTimer(self)
@@ -579,11 +634,11 @@ class RecordingController(QObject):
         threading.Thread(target=_run, name="recover-recordings", daemon=True).start()
 
     def is_active(self) -> bool:
-        return self._proc is not None or self._gif_worker is not None or self._stopping
+        return self._proc is not None or self.is_saving()
 
     def is_saving(self) -> bool:
         """정지한 뒤 파일을 마무리하거나 GIF로 바꾸는 중인지."""
-        return self._stopping or self._gif_worker is not None
+        return self._stopping or self._gif_worker is not None or self._mover is not None
 
     def is_converting(self) -> bool:
         return self._gif_worker is not None
@@ -607,7 +662,13 @@ class RecordingController(QObject):
         if not _is_writable(target_dir):
             # 다 녹화한 뒤에 알게 되지 않도록 먼저 확인한다.
             return f"저장 폴더에 쓸 수 없습니다 · 권한과 남은 용량을 확인해 주세요\n{target_dir}"
-        workspace = _ascii_workspace_if_needed(target_dir)
+        try:
+            workspace = _ascii_workspace_if_needed(target_dir)
+            if workspace is not None and not _is_writable(workspace):
+                raise OSError("not writable")
+        except OSError:
+            log.exception("the work folder is unavailable")
+            return f"녹화용 임시 폴더를 쓸 수 없습니다 · 권한과 남은 용량을 확인해 주세요\n{_workspace()}"
         try:
             self._open_session(mode, target_dir if workspace is None else workspace, target_dir)
         except OSError as exc:
@@ -768,7 +829,8 @@ class RecordingController(QObject):
 
         남은 영상은 다음 실행 때 recover_leftovers()가 저장 폴더에 두고 알린다."""
         proc, self._proc = self._proc, None
-        self._cancelled, self._held = True, None
+        self._cancelled = True
+        self._drop_held()
         self._tick.stop()
         if proc is not None and not self._stopping:
             try:
@@ -788,8 +850,14 @@ class RecordingController(QObject):
         worker, self._gif_worker = self._gif_worker, None
         if worker is not None:
             worker.cancel()  # ffmpeg를 끝내므로 곧 돌아온다
-            if release(worker, WORKER_STOP_MS):
-                worker.take_back()  # 다 됐다는 신호가 아직 오지 않았거나 보류 중이었다
+            release(worker, WORKER_STOP_MS)
+        mover, self._mover = self._mover, None
+        release(mover, WORKER_STOP_MS)
+
+    def _drop_held(self) -> None:
+        held, self._held = self._held, None
+        if held is not None and held[1] is not None:
+            held[1].close()
 
     def hold_source(self, hold: bool) -> None:
         """종료를 묻는 동안 변환이 끝나도 원본을 지우지 않는다. 풀면 미뤄 둔 마무리를 한다."""
@@ -807,19 +875,38 @@ class RecordingController(QObject):
             log.exception("moving %s to the captures folder failed", src)
             return src
 
+    def _move(self, src: Path, report: Callable[[Path], None]) -> None:
+        """뒤에서 옮기고, 끝나면 화면 스레드에서 report(최종 위치)를 부른다."""
+        self._after_move = report
+        self._mover = _MoveWorker(src, self._move_to_final)
+        self._mover.done.connect(self._on_moved)
+        self._mover.start()
+
+    def _on_moved(self, path) -> None:
+        mover, self._mover = self._mover, None
+        if mover is None:
+            return  # 신호가 오는 사이에 취소됐다
+        release(mover, WORKER_STOP_MS)
+        self._after_move(path)
+
     def _fail(self, message: str) -> None:
         """실패를 알린다. 녹화한 영상이 있으면 저장 폴더에 남기고 위치를 함께 보낸다."""
-        src, kept = self._mp4_path, None
+        def report(kept: Optional[Path]) -> None:
+            self._close_session(*filter(None, [kept]))
+            self.failed.emit(message, kept)
+
+        src = self._mp4_path
         try:
-            if src is not None and src.exists():
-                if src.stat().st_size:
-                    kept = self._move_to_final(src)
-                else:
-                    _discard(src)
+            if src is None or not src.exists():
+                report(None)
+                return
+            if not src.stat().st_size:
+                _discard(src)
+                report(None)
+                return
         except OSError:
-            kept = src
-        self._close_session(*filter(None, [kept]))
-        self.failed.emit(message, kept)
+            log.exception("checking %s failed", src)
+        self._move(src, report)
 
     def _after_ffmpeg_stop(self) -> None:
         if self._mp4_path is None or not self._mp4_path.exists():
@@ -839,30 +926,35 @@ class RecordingController(QObject):
             self._gif_worker = worker
             worker.start()
         else:
-            path = self._move_to_final(self._mp4_path)
-            self._close_session(path)
-            self.finished.emit(path, "mp4", None)
+            self._move(self._mp4_path, lambda path: self._finish(path, "mp4", None))
+
+    def _finish(self, path: Path, kind: str, kept: Optional[Path]) -> None:
+        self._close_session(*filter(None, [path, kept]))
+        self.finished.emit(path, kind, kept)
 
     def _release_worker(self) -> None:
         # 신호는 스레드가 끝나기 직전에 온다. 끝나기 전에 놓으면 앱이 죽는다.
         worker, self._gif_worker = self._gif_worker, None
         release(worker, WORKER_STOP_MS)
 
-    def _on_gif_done(self, gif, sure: bool) -> None:
+    def _on_gif_done(self, gif, proof) -> None:
         if self._gif_worker is None or self._mp4_path is None:
+            if proof is not None:
+                proof.close()
             return  # 신호가 오는 사이에 취소됐다. 원본은 그대로 둔다
         if self._hold:
-            self._held = (gif, sure)
+            self._held = (gif, proof)
             return
         self._release_worker()
-        source, kept = self._mp4_path, None
-        if sure and gif.is_file() and gif.stat().st_size:
-            _discard(source)
-        else:
+        source = self._mp4_path
+        if proof is not None:
+            with proof:  # 확인한 GIF를 아직 아무도 바꾸지 못한다
+                _discard(source)
+        if source.exists():
             log.warning("keeping the source video: gif=%s", gif)
-            kept = self._move_to_final(source)
-        self._close_session(*filter(None, [gif, kept]))
-        self.finished.emit(gif, "gif", kept)
+            self._move(source, lambda kept: self._finish(gif, "gif", kept))
+        else:
+            self._finish(gif, "gif", None)
 
     def _on_gif_failed(self, message: str) -> None:
         if self._gif_worker is None:
