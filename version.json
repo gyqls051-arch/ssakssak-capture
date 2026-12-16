@@ -1,8 +1,10 @@
 {
-  "latest_version": "1.0.5",
+  "latest_version": "1.0.7",
   "min_supported_version": "1.0.0",
   "killswitch": false,
   "killswitch_message": "",
   "download_url": "https://github.com/gyqls051-arch/ssakssak-capture/releases/latest",
-  "release_notes": "녹화 종료와 실제 영상 판독 결과를 확인한 뒤 저장 완료를 안내합니다."
+  "release_notes": "FFmpeg를 LGPL-3.0 고정 빌드로 교체하고, 공용 v1.1.0 수동 업데이트 안내 및 녹화 중 모달 지연·보안 가드를 보강했습니다.",
+  "release_tag": "v1.0.7",
+  "sha256": "8b138c5624be110593af26c96b953e679e46d699ddbba8ed558cfb1e17e13698"
 }
