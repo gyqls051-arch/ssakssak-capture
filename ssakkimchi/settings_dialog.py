@@ -118,15 +118,16 @@ class SettingsDialog(ui.Dialog):
         rows.addWidget(self.reset_button, alignment=Qt.AlignLeft)
 
         rows.addSpacing(8)
-        self.guide_button = ui.button("처음 안내", "bare")
+        self.guide_button = ui.button("처음 안내", "line")
         self.guide_button.clicked.connect(lambda: self.guide_requested.emit())
+        rows.addWidget(self.guide_button, alignment=Qt.AlignLeft)
+        rows.addSpacing(10)
         self.about_button = ui.button("정보 / 진단", "bare")
         self.about_button.clicked.connect(lambda: self.about_requested.emit())
         foot = QHBoxLayout()
         foot.setSpacing(10)
         foot.addWidget(ui.label(f"지금 버전 {current}", 14, 560, "mute"))
         foot.addStretch(1)
-        foot.addWidget(self.guide_button)
         foot.addWidget(self.about_button)
         rows.addLayout(foot)
 

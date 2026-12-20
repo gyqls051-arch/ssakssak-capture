@@ -219,14 +219,20 @@ class SsakKimchiApp:
                     "단축키 설정에서 겹치지 않게 바꿔 주세요")
         return f"등록하지 못한 단축키: {names}\n단축키 설정에서 다른 키로 바꿔 주세요"
 
-    def show_guide(self) -> None:
-        """처음 사용 안내를 연다. 처음 켤 때 한 번만 저절로 뜬다."""
+    def show_guide(self, parent=None) -> None:
+        """처음 사용 안내를 연다. 처음 켤 때 한 번만 저절로 뜬다.
+        설정에서 열면 설정 창을 부모로 둬서 설정이 모달이어도 조작할 수 있게 한다."""
         if self._guide_dialog is not None:
+            if parent is not None and self._guide_dialog.parent() is not parent:
+                flags = self._guide_dialog.windowFlags()
+                self._guide_dialog.setParent(parent)
+                self._guide_dialog.setWindowFlags(flags)
+                self._guide_dialog.show()
             self._guide_dialog.raise_()
             self._guide_dialog.activateWindow()
             return
         from .guide import GuideDialog
-        dlg = GuideDialog(self._captures_folder())
+        dlg = GuideDialog(self._captures_folder(), parent=parent)
         dlg.folder_requested.connect(self._dock.open_captures_dir)
         dlg.finished.connect(self._on_guide_closed)
         self._guide_dialog = dlg
@@ -289,17 +295,21 @@ class SsakKimchiApp:
         dlg.prtsc_takeover_requested.connect(lambda: change_prtsc(self.take_over_prtsc_key))
         dlg.prtsc_release_requested.connect(lambda: change_prtsc(self.release_prtsc_key))
         dlg.about_requested.connect(self.show_about_dialog)
-        dlg.guide_requested.connect(self.show_guide)
+        dlg.guide_requested.connect(lambda: self.show_guide(dlg))
         dlg.auto_check_changed.connect(
             lambda on: self._change_update_prefs(set_auto_check_enabled, on))
         dlg.alerts_reset_requested.connect(
             lambda: self._change_update_prefs(clear_alert_suppression))
         dlg.check_requested.connect(self.check_updates_now)
         self._settings_dialog = dlg
+        if self._guide_dialog is not None:
+            self.show_guide(dlg)  # 먼저 열려 있던 안내도 모달 설정 위에서 조작할 수 있게
         try:
             dlg.exec()
         finally:
             self._settings_dialog = None
+            if self._guide_dialog is not None and self._guide_dialog.parent() is dlg:
+                self._guide_dialog.close()
 
     @staticmethod
     def _captures_folder() -> Path | None:

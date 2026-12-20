@@ -153,10 +153,11 @@ class ExitAdDialog(ui.Dialog):
         row.addWidget(badge, alignment=Qt.AlignVCenter)
         row.addStretch(1)
         if BANNER_URL:
-            visit = ui.button(BANNER_BUTTON, "line", 44)
+            visit = ui.button(BANNER_BUTTON, "line", 48)
             visit.clicked.connect(self._open_link)
             row.addWidget(visit)
-        close = ui.button("닫기", "black", 44, px=16)
+        close = ui.button("닫기", "black", 48, px=18)
+        close.setStyleSheet(close.styleSheet() + "QPushButton { padding: 0 40px; }")
         close.clicked.connect(self.accept)
         close.setDefault(True)
         row.addWidget(close)

@@ -1,5 +1,6 @@
 """새 화면: 모든 기능에 닿는지, 화면에 들어가는지, 클릭을 막지 않는지, 이름과 식별자가 맞는지."""
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -151,10 +152,27 @@ def test_long_file_name_keeps_its_extension(qapp):
     assert label.toolTip() == label.text()
 
 
-def test_failed_save_is_not_called_done(qapp):
+def test_failed_save_is_not_called_done_and_still_offers_the_folder(qapp, monkeypatch):
     preview = CapturePreview()
+    opened = []
+    monkeypatch.setattr("ssakkimchi.capture_preview.os.startfile", lambda path: opened.append(path), raising=False)
+    monkeypatch.setattr("ssakkimchi.settings.get_captures_dir", lambda: Path("C:/captures"))
     preview.show_capture(QImage(40, 20, QImage.Format_RGB32), None, "부분 캡처 저장 완료")
-    assert "완료" not in preview._title.text() and preview._open_btn.isHidden()
+    assert "완료" not in preview._title.text() and not preview._open_btn.isHidden()
+    meta = preview._meta.text()
+    assert "파일 저장 실패" not in meta and "클립보드에는 복사됨" in meta
+    preview._open_btn.click()
+    assert opened == ["C:\\captures"]
+    preview.hide()
+
+
+def test_preview_shows_kind_and_time_before_the_file_name(qapp):
+    preview = CapturePreview()
+    path = Path("2026-12-20_15-32-05_region_ab12cd.png")
+    preview.show_capture(QImage(40, 20, QImage.Format_RGB32), path, "부분 캡처 저장 완료")
+    meta = preview._meta.text()
+    assert meta.startswith("부분 캡처 · 2026-12-20 15:32:05\n")
+    assert path.name in meta and "클립보드에도 복사됨" in meta
     preview.hide()
 
 

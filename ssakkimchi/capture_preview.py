@@ -1,3 +1,5 @@
+import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +33,20 @@ PADDING = 17
 PREVIEW_MAX_H = 240
 EDGE_MARGIN = 16
 AUTO_DISMISS_MS = 5000
+
+_FILE_STAMP = re.compile(r"^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})_([A-Za-z0-9-]+)")
+_KIND_NAMES = {"region": "부분 캡처", "full": "전체 캡처", "window": "창 캡처", "scroll": "스크롤 캡처"}
+
+
+def _file_summary(path: Path) -> str:
+    """잘려도 방금 저장한 파일임을 알 수 있게 종류와 시각을 앞에 보여 준다."""
+    match = _FILE_STAMP.match(path.stem)
+    if match is None:
+        return path.name
+    year, month, day, hour, minute, second, kind = match.groups()
+    stamp = f"{year}-{month}-{day} {hour}:{minute}:{second}"
+    name = _KIND_NAMES.get(kind)
+    return f"{name} · {stamp}" if name else stamp
 
 
 class CapturePreview(QWidget):
@@ -105,14 +121,14 @@ class CapturePreview(QWidget):
         self._show_image(image, QSize(width - PADDING * 2, min(PREVIEW_MAX_H, room.height() // 4)))
 
         if file_path is not None:
-            text = file_path.name
+            text = f"{_file_summary(file_path)}\n{file_path.name}"
             if saved_elsewhere:
                 text = f"지정한 폴더를 쓸 수 없어 기본 폴더에 저장됨\n{file_path.parent}\n{text}"
             self._meta.setText(f"{text}\n클립보드에도 복사됨")
             self._open_btn.show()
         else:
-            self._meta.setText("파일 저장 실패\n저장 폴더와 남은 용량을 확인해 주세요\n클립보드에는 복사됨")
-            self._open_btn.hide()
+            self._meta.setText("저장 폴더와 남은 용량을 확인해 주세요\n클립보드에는 복사됨")
+            self._open_btn.show()
 
         self.layout().activate()
         self.setFixedHeight(self.layout().totalHeightForWidth(width))
@@ -161,9 +177,18 @@ class CapturePreview(QWidget):
         self.move(x, y)
 
     def _open_folder(self) -> None:
-        if self._file_path is None:
+        if self._file_path is not None:
+            reveal_in_explorer(self._file_path)
             return
-        reveal_in_explorer(self._file_path)
+        from .settings import get_captures_dir
+        try:
+            folder = get_captures_dir()
+        except OSError:
+            return
+        try:
+            os.startfile(str(folder))
+        except OSError:
+            pass
 
     def _fade_out(self) -> None:
         self._dismiss_timer.stop()

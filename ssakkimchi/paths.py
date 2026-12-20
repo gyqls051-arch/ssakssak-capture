@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Optional
 
 
 def user_root() -> Path:
@@ -30,17 +31,18 @@ _FORBIDDEN_PREFIXES = (
 )
 
 
-def is_safe_user_path(candidate: Path) -> bool:
+def resolved_safe_path(candidate: Path) -> Optional[Path]:
+    """사용자 폴더로 쓸 수 있는 절대 경로면 한 번만 풀어서 돌려준다. 아니면 None."""
     raw = str(candidate)
     if any(raw.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES):
-        return False
+        return None
     try:
         resolved = candidate.expanduser().resolve(strict=False)
-    except (OSError, RuntimeError):
-        return False
+    except (OSError, RuntimeError, ValueError):
+        return None
     s = str(resolved)
     if any(s.startswith(prefix) for prefix in _FORBIDDEN_PREFIXES):
-        return False
+        return None
     forbidden_roots = []
     win_root = os.environ.get("SystemRoot")
     if win_root:
@@ -54,7 +56,11 @@ def is_safe_user_path(candidate: Path) -> bool:
     for forbidden in forbidden_roots:
         try:
             resolved.relative_to(forbidden)
-            return False
+            return None
         except ValueError:
             continue
-    return True
+    return resolved
+
+
+def is_safe_user_path(candidate: Path) -> bool:
+    return resolved_safe_path(candidate) is not None

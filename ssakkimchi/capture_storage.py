@@ -1,3 +1,4 @@
+import os
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -22,19 +23,25 @@ def save_image(image: QImage, kind: str = "capture") -> Optional[Path]:
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     safe_kind = "".join(c for c in kind if c.isalnum() or c in "-_")
     while True:
-        # 꼬리가 있어 1.0.7 이하가 같은 초에 저장해도 겹치지 않는다. 빈 파일로 이름을 먼저 차지한다.
+        # 꼬리가 있어 1.0.7 이하가 같은 초에 저장해도 겹치지 않는다.
         path = base / f"{stamp}_{safe_kind}_{uuid.uuid4().hex[:6]}.png"
+        # 임시 이름에 다 쓴 뒤 최종 이름으로 바꾼다. 중간에 꺼져도 최종 이름의 반쪽 파일이 남지 않는다.
+        temp = path.with_name(f".{path.name}.part")
         try:
-            path.open("xb").close()
+            temp.open("xb").close()
             break
         except FileExistsError:
             continue
         except OSError:
             return None
-    if image.save(str(path), "PNG"):
-        return path
+    if image.save(str(temp), "PNG"):
+        try:
+            os.replace(temp, path)
+            return path
+        except OSError:
+            pass
     try:
-        path.unlink(missing_ok=True)  # 디스크가 가득 차 쓰다 만 파일
+        temp.unlink(missing_ok=True)  # 디스크가 가득 차 쓰다 만 파일
     except OSError:
         pass
     return None
