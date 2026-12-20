@@ -50,7 +50,6 @@
 
 [Setup]
 ; 공용 installer_common.iss 에 없는 앱별 설치 화면 값만 둔다.
-PrivilegesRequiredOverridesAllowed=dialog
 DefaultGroupName={#MyAppName}
 WizardImageFile=tools\installer-art\inno-side-*.bmp
 WizardSmallImageFile=tools\installer-art\inno-small-*.bmp
@@ -106,6 +105,19 @@ Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserMo
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyFileName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Code]
+// 이 앱은 현재 사용자용으로만 설치한다(공용 설치 규칙은 이미 설치된 앱을 현재 사용자 기록에서만 찾는다).
+// 옛 판을 "모든 사용자용"으로 설치한 PC 에서는 새 Setup 이 그 설치를 못 찾아 두 벌이 되거나 막히므로, 먼저 제거하라고 알리고 멈춘다.
+procedure InitializeWizard();
+begin
+  if RegKeyExists(HKLM32, UninstallRegistryKey) or RegKeyExists(HKLM64, UninstallRegistryKey) then
+  begin
+    SuppressibleMsgBox('싹싹캡처가 이미 "모든 사용자용"으로 설치되어 있어요.' + #13#10 + #13#10 +
+      '새 판은 현재 사용자용으로만 설치돼요. Windows 설정 > 앱에서 싹싹캡처를 먼저 제거한 뒤 이 설치 파일을 다시 실행해 주세요.' + #13#10 +
+      '설정과 캡처한 파일은 제거해도 지워지지 않아요.', mbInformation, MB_OK, IDOK);
+    Abort;
+  end;
+end;
+
 // 이 앱의 실행 파일(또는 이 앱 폴더의 제거 프로그램)을 가리키고 실행 인수와 단축키가 없을 때만 True.
 // 사용자가 다른 프로그램으로 바꾼 바로가기와 읽지 못한 바로가기는 남긴다.
 // Shell.Application 은 한글 파일 이름을 시스템 언어와 상관없이 읽는다.

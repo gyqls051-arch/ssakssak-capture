@@ -20,6 +20,11 @@ jobs:
   build:
     name: Build installer and publish release
     runs-on: windows-latest
+    # 설치 파일의 GitHub 빌드 증명(attestation)을 남기려고 id-token · attestations 만 더 준다(서명 도구가 이 증명을 확인한다).
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     env:
       SSAK_SIGN_THUMBPRINT: ${{ vars.SSAK_SIGN_THUMBPRINT }}
       SSAK_SIGN_TIMESTAMP: ${{ vars.SSAK_SIGN_TIMESTAMP }}
@@ -87,6 +92,11 @@ jobs:
           SSAK_SIGN_PASSWORD: ${{ secrets.SSAK_SIGN_PASSWORD }}
         shell: pwsh
         run: ./tools/sign_release.ps1 -Artifact "dist/Setup_SsakKimchiCapture_$env:APP_VERSION.exe" -Product "싹싹캡처" -Version $env:APP_VERSION
+
+      - name: Attest Setup.exe build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/Setup_SsakKimchiCapture_${{ env.APP_VERSION }}.exe
 
       - name: Publish release
         env:
