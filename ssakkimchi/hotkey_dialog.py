@@ -107,7 +107,9 @@ class HotkeyDialog(ui.Dialog):
         super().__init__("단축키 설정", parent=parent)
         self.body.addWidget(ui.label(
             "입력란을 클릭하고 원하는 키를 누르세요 (Ctrl, Shift, Alt 조합 가능).\n"
-            "[테스트]를 누르면 5초 동안 그 키 입력을 받아 동작하는지 확인합니다.", 14, 560, "mute", wrap=True))
+            "[테스트]를 누르면 5초 동안 그 키 입력을 받아 동작하는지 확인합니다.\n"
+            "다른 앱과 키가 겹치면 테스트에서 확인되지 않습니다. 그때는 다른 키로 바꿔 주세요.",
+            14, 560, "mute", wrap=True))
         self.body.addSpacing(8)
 
         rows = QWidget()

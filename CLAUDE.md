@@ -67,6 +67,7 @@ package.bat
 - **PyInstaller 번들 시 `sys._MEIPASS`** 안에 `bin/ffmpeg.exe` + `assets/` 들어감. 개발 환경에선 프로젝트 루트 기준으로 찾도록 fallback 처리됨.
 - **single_instance** 타임아웃: 200ms → 800ms × 3회 retry (시스템 부하 시 false negative 방지).
 - **실행 중 설치 덮어쓰기 검증은 offscreen으로는 불가.** Inno Restart Manager가 앱 창에 종료 메시지를 보내야 하는데 offscreen 앱에는 창이 없고, 서로 다른 Windows 데스크톱 간 스레드 메시지도 닿지 않는다. 화면에 창을 띄우지 않고 검증하려면 앱과 설치 프로그램을 같은 숨은 Windows 데스크톱(`CreateDesktopW`)에서 띄운다.
+- **새 사용자 기본 저장 폴더는 Windows 사진 폴더 아래 `싹싹캡처`.** `SHGetKnownFolderPath(FOLDERID_Pictures)`로 실제 위치(OneDrive 이동 반영)를 읽고, 못 쓰면 예전 기본 폴더로 떨어진다. 이미 쓰던 사용자는 `settings.json`·`palette.json`·`~/.ssakkimchi/captures` 중 하나라도 있으면 예전 폴더를 그대로 쓴다(파일·폴더를 옮기지 않음). 새 사용자가 처음 고른 폴더는 `settings.json`의 `captures_dir`에 남겨 이후에도 유지한다. 설정 화면 표시는 `paths.display_folder()`가 `사진 > 싹싹캡처`처럼 보여 준다.
 
 ---
 
@@ -86,7 +87,7 @@ package.bat
 ---
 
 ## 사용자 데이터 위치
-- 캡처 저장: `~/.ssakkimchi/captures/` (도크 우클릭에서 변경 가능)
+- 캡처 저장: 새 사용자는 Windows 사진 폴더 아래 `싹싹캡처`(OneDrive로 옮겼으면 그 위치, 못 쓰면 `~/.ssakkimchi/captures/`). 이미 쓰던 사용자는 `~/.ssakkimchi/captures/` 그대로 (도크 우클릭에서 변경 가능)
 - 설정: `~/.ssakkimchi/settings.json`
 - 로그: `~/.ssakkimchi/logs/ssakkimchi.log` (5MB × 3 rotate)
 - 작업 임시: `%TEMP%/ssakkimchi_recording/` (한글 경로 회피용)
@@ -149,6 +150,7 @@ package.bat
 - **18차** (2026-12-20): **재검토 FAIL 3건 수정 (미푸시, 로컬 커밋)** — 배포 Python은 3.12.10으로 되돌림(3.12.16은 Windows 설치본이 없고, 3.13.18은 source-only·3.13.17은 CVE 미수정), `requirements.txt`를 전이 의존성까지 버전·해시 고정하고 CI는 `pip install --require-hashes -r requirements.txt`(pip 자체 업그레이드 제거). PNG는 임시 파일에 쓴 뒤 Windows `os.rename`으로 최종 이름을 배타적으로 게시하고 충돌 시 새 이름으로 재시도. 설정 경로 이관은 같은 RLock 안에서 첫 상대 값이 그대로일 때만 쓰고, 재읽기 실패(`read_json_dict_or_none`)나 값 변경 시 건너뜀. 한계·3.14 이전 조건은 `docs/release.md`. 결과: `C:/Temp/ssak-finish/capture/FIX-2.md`.
 - **19차** (2026-12-20): **저장 경로 잠금 수정 (미푸시, 로컬 커밋 `9234063`)** — 저장 폴더 확인·이관 준비를 설정 RLock 밖으로 옮겨, 느린 네트워크 경로나 잠긴 폴더 조회 동안 설정 저장/읽기가 함께 멈추지 않게 함. 결과: `C:/Temp/ssak-finish/capture/FIX-3.md`.
 - **20차** (2026-12-20): **설치 바로가기 보존 + v1.0.9 최종 로컬 검증 (미푸시, 로컬 커밋 `213fd75`)** — Inno `[InstallDelete]`의 바탕화면 링크 정리를 `desktopicon` 작업 선택 때만 적용하고, 같은 이름이라도 우리가 만든 링크가 아니면 덮지 않게 `[Icons]`에 `IsOurShortcutOrMissing` 검사 추가. 전체 pytest 598 passed/19 skipped, Python 3.12.10 해시 고정 venv 빌드, 빌드 exe 숨김 스모크 2회, 시험 AppId 설치 행렬(신규/재설치/구형식 덮어쓰기/실행 중 덮어쓰기/제거 후 데이터 보존) 통과. 실행 중 덮어쓰기는 앱과 설치 프로그램을 같은 숨은 데스크톱에서 띄워 검증. 최종 증거: `C:/Temp/ssak-finish/capture/FINAL.md`.
+- **21차** (2026-12-20): **화면 마무리 3건 (미푸시, 로컬 커밋)** — 도크 세로·가로 끝에 접기와 구분선으로 나눈 X(끄기) 단추(툴팁 `싹싹캡처 끄기`, 기존 종료 경로·녹화 확인·종료 배너 그대로), 처음 안내를 제목 `이렇게 쓰면 돼요`·단축키 4개 키 모양·복사/저장 안내·저장 폴더 열기·`끌 때는 도크의 X`·`시작하기`로 축약(겹침 설명은 단축키 설정 창에 추가), 새 사용자 기본 저장 폴더를 Windows 사진 폴더 아래 `싹싹캡처`로(기존 사용자 폴더·파일 불변, 설정 화면 `사진 > 싹싹캡처`). 결과: `C:/Temp/ssak-finish/capture/POLISH.md`.
 
 ---
 

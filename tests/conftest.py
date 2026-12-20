@@ -36,6 +36,14 @@ system_integration.restore_snipping_route = _write_prtsc
 
 
 
+@pytest.fixture(autouse=True)
+def _isolated_pictures(monkeypatch):
+    """시험이 실제 사용자의 사진 폴더에 '싹싹캡처'를 만들지 않게 한다.
+    사진 폴더가 필요한 시험은 paths.pictures_dir 를 직접 바꿔 끼운다."""
+    from ssakkimchi import paths
+    monkeypatch.setattr(paths, "pictures_dir", lambda: None)
+
+
 @pytest.fixture(scope="session")
 def qapp():
     from PySide6.QtWidgets import QApplication
