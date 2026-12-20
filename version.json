@@ -1,10 +1,10 @@
 {
-  "latest_version": "1.0.8",
+  "latest_version": "1.0.9",
   "min_supported_version": "1.0.0",
   "killswitch": false,
   "killswitch_message": "",
   "download_url": "https://github.com/gyqls051-arch/ssakssak-capture/releases/latest",
-  "release_notes": "GIF 변환이 실패하거나 녹화 중 앱이 꺼지면 녹화 파일이 사라질 수 있던 문제를 고쳤습니다. 녹화를 쓰신다면 꼭 바꿔 주세요. 새 화면과 설정 창도 들어 있습니다.",
-  "release_tag": "v1.0.8",
-  "sha256": "708ef56f6e2e8afd5175a470320f6e982a44895be94a534f65b85bafa6cf8565"
+  "release_notes": "화면에 보이는 이름이 싹싹캡처가 되었고, 배포에 넣으면 안 되는 부품(Qt Virtual Keyboard)과 쓰지 않는 Qt 부품을 뺐습니다. 캡처와 녹화 기능은 그대로입니다.",
+  "release_tag": "v1.0.9",
+  "sha256": "91a718138f608ea0d1c86bf83d039a25b66e7b2a08ad25753529d95807d64afe"
 }
