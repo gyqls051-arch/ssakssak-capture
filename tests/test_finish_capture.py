@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 from conftest import ROOT
 from ssakkimchi import (actions, capture_preview, capture_storage, coords, distance_overlay, full_capture,
-                        hotkeys, region_capture, settings, toast, update_check, window_capture)
+                        hotkeys, region_capture, safe_json, settings, toast, update_check, window_capture)
 from ssakkimchi.guide import GuideDialog
 from ssakkimchi.tokens import APP_NAME
 from test_restart_state import home, launch  # noqa: F401 (pytest fixture)
@@ -361,6 +361,59 @@ def test_relative_saved_folder_is_migrated_not_dropped(monkeypatch, tmp_path):
     assert settings.saved_elsewhere(other / "a.png") is True
 
 
+def test_new_folder_chosen_while_migrating_is_not_overwritten(monkeypatch, tmp_path):
+    """이관이 첫 값을 읽고 경로를 푸는 사이에 사용자가 새 폴더를 골라도 그 값을 지우지 않는다."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    user_root = tmp_path / "user" / ".ssakkimchi"
+    user_root.mkdir(parents=True)
+    settings_file = user_root / "settings.json"
+    settings_file.write_text('{"captures_dir": "existing-captures", "other": 1}', encoding="utf-8")
+    new_folder = tmp_path / "새 폴더"
+    real_resolve = settings.resolved_safe_path
+    chosen = []
+
+    def resolve_and_choose(candidate):
+        resolved = real_resolve(candidate)
+        if not chosen:
+            chosen.append(candidate)
+            assert settings.set_captures_dir(new_folder) is True
+        return resolved
+
+    monkeypatch.setattr(settings, "resolved_safe_path", resolve_and_choose)
+    settings.get_captures_dir()
+    saved = json.loads(settings_file.read_text(encoding="utf-8"))
+    assert saved["captures_dir"] == str(new_folder.resolve())
+    assert saved["other"] == 1
+
+
+def test_migration_skips_writing_when_settings_cannot_be_read_again(monkeypatch, tmp_path):
+    """이관의 두 번째 읽기가 실패하면 기존 설정을 빈 값으로 덮어쓰지 않는다."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    user_root = tmp_path / "user" / ".ssakkimchi"
+    user_root.mkdir(parents=True)
+    settings_file = user_root / "settings.json"
+    original = '{"captures_dir": "existing-captures", "other": "keep"}'
+    settings_file.write_text(original, encoding="utf-8")
+    real_read = safe_json._read_bytes
+    reads = []
+
+    def flaky_read(path):
+        reads.append(path)
+        if len(reads) > 1:
+            raise PermissionError("busy")
+        return real_read(path)
+
+    monkeypatch.setattr(safe_json, "_read_bytes", flaky_read)
+    settings.get_captures_dir()
+    assert settings_file.read_text(encoding="utf-8") == original
+
+
 def test_unusable_saved_folder_reports_the_actual_location(monkeypatch, tmp_path):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     user_root = tmp_path / ".ssakkimchi"
@@ -392,6 +445,27 @@ def test_save_image_swaps_in_only_after_the_file_is_complete(monkeypatch, tmp_pa
     assert path is not None and path.parent == folder and path.read_bytes() == b"png"
     assert seen_during_save == [[f".{path.name}.part"]]
     assert sorted(p.name for p in folder.iterdir()) == [path.name]
+
+
+def test_save_image_never_overwrites_an_existing_picture(monkeypatch, tmp_path):
+    """같은 시각·같은 무작위 꼬리의 최종 이름이 이미 있어도 원본을 남기고 다음 이름에 저장한다."""
+    folder = tmp_path / "captures"
+    folder.mkdir()
+    monkeypatch.setattr(capture_storage, "captures_dir", lambda: folder)
+    stamp = "2026-12-20_12-00-00"
+    monkeypatch.setattr(capture_storage, "datetime",
+                        SimpleNamespace(now=lambda: SimpleNamespace(strftime=lambda _fmt: stamp)))
+    tails = (f"{n:06x}" + "0" * 26 for n in range(1, 100))
+    monkeypatch.setattr(capture_storage, "uuid",
+                        SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=next(tails))))
+    existing = folder / f"{stamp}_region_000001.png"
+    existing.write_bytes(b"original")
+
+    path = capture_storage.save_image(image(), "region")
+
+    assert existing.read_bytes() == b"original"
+    assert path is not None and path != existing and path.read_bytes().startswith(b"\x89PNG")
+    assert sorted(p.name for p in folder.iterdir()) == sorted([existing.name, path.name])
 
 
 def test_failed_save_leaves_no_empty_file(monkeypatch, tmp_path):

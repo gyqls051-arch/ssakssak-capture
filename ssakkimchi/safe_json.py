@@ -31,14 +31,14 @@ def _read_bytes(path: Path) -> bytes:
     raise AssertionError("unreachable")
 
 
-def read_json_dict(path: Path) -> dict:
-    """JSON 객체를 읽는다. 없거나 읽을 수 없거나 손상됐으면 빈 dict."""
+def _load_json_dict(path: Path) -> dict | None:
+    """JSON 객체를 읽는다. 없거나 읽을 수 없거나 손상됐으면 None."""
     try:
         raw = _read_bytes(path)
     except OSError as exc:
         if not isinstance(exc, FileNotFoundError):
             log.warning("settings file unreadable: %s (%s)", path.name, exc)
-        return {}
+        return None
     try:
         data = json.loads(raw.decode("utf-8-sig"))
         if isinstance(data, dict):
@@ -50,7 +50,17 @@ def read_json_dict(path: Path) -> dict:
         path.with_name(path.name + ".bad").write_bytes(raw)
     except OSError:
         pass
-    return {}
+    return None
+
+
+def read_json_dict(path: Path) -> dict:
+    """JSON 객체를 읽는다. 없거나 읽을 수 없거나 손상됐으면 빈 dict."""
+    return _load_json_dict(path) or {}
+
+
+def read_json_dict_or_none(path: Path) -> dict | None:
+    """JSON 객체를 읽는다. 없거나 읽을 수 없거나 손상됐으면 None."""
+    return _load_json_dict(path)
 
 
 def write_json(path: Path, data: dict) -> None:

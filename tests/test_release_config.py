@@ -29,17 +29,31 @@ def test_workflow_forces_utf8_encoding():
     assert 'PYTHONIOENCODING: "utf-8"' in WORKFLOW
 
 
-def test_release_python_has_the_security_fix_and_license_matches():
+def test_release_python_is_the_windows_available_version_and_license_matches():
     match = re.search(r"python-version:\s*'(\d+\.\d+\.\d+)'", WORKFLOW)
     assert match is not None
-    version = tuple(int(part) for part in match.group(1).split("."))
-    assert version >= (3, 12, 16)  # CVE-2026-115557 수정 포함
+    # 2026-12-20 versions-manifest.json에서 win32 x64가 있는 마지막 3.12 (docs/release.md).
+    assert match.group(1) == "3.12.10"
     licenses = (ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
     assert f"CPython {match.group(1)}" in licenses
     assert f"python/{match.group(1)}/Python-{match.group(1)}.tar.xz" in licenses
 
 
-def test_requirements_are_pinned():
-    lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    for line in lines:
-        assert not line or line.startswith("#") or re.match(r"[\w-]+==[\w.]+(;|$)", line), line
+def test_requirements_are_pinned_with_hashes():
+    entries = []
+    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0].isspace():
+            assert entries, line
+            entries[-1] += " " + line.strip().rstrip("\\").strip()
+        else:
+            entries.append(line.strip().rstrip("\\").strip())
+    assert entries
+    for entry in entries:
+        assert re.fullmatch(r"[\w-]+==[\w.]+(\s+--hash=sha256:[0-9a-f]{64})+", entry), entry
+
+
+def test_ci_installs_only_hash_pinned_requirements():
+    assert "pip install --require-hashes -r requirements.txt" in WORKFLOW
+    assert "--upgrade pip" not in WORKFLOW
