@@ -21,8 +21,6 @@
 
 제품 이름은 `싹싹캡처` 하나로 통일되어 있고(`ssakkimchi/tokens.py` · `version_info.txt` · `tools/installer.iss` · `.github/workflows/release.yml`), `python tools/check_versions.py`가 서로 같은지 확인합니다. 설치 ID, 실행 파일 이름(`싹싹김치 캡처.exe`)은 바꾸지 않습니다. 설치된 앱의 업데이트가 끊깁니다.
 
-## 배포 Python 3.12.10 — 확인한 근거와 남은 한계 (2026-12-20)
+## 배포 Python 3.12.16
 
-- **Windows 설치본이 있는 버전을 고름.** 그날의 `actions/python-versions` `versions-manifest.json`(SHA-256 `a6f763c8223348795aaf16040f39a0e9e16485fdf9563d17886a0e6df3dfd786`)을 확인했다. `win32`/`x64` 항목이 있는 3.12는 3.12.10이 마지막이고, 3.12.16은 `linux`/`rhel`만 있다. `Windows2025` 러너 이미지의 Python 캐시도 3.12.10이다. 3.13은 3.13.18이 CVE-2026-115557 수정판이지만 Windows 설치본이 없는 source-only 릴리스이고, `win32`가 있는 3.13.17은 CVE 미수정이다. `requirements.txt`의 모든 패키지는 3.12 `win_amd64` 휠로 설치된다(CI는 `--require-hashes`).
-- **남은 한계.** 3.12.10은 CVE-2026-115557(손상된 eMudhra 중간 CA를 Python `ssl`이 거부하지 못함)의 수정이 없다. 이 앱에서 Python `ssl`은 업데이트 확인(`version.json`)과 GitHub API·업데이트 파일 다운로드에 쓰인다. 손상된 CA를 쓰는 중간자 공격이 있으면 가짜 업데이트 알림이나 중단(killswitch) 표시는 가능하다. 그러나 설치는 GitHub 릴리스 digest, 현재 실행 파일과 같은 Authenticode 서명, SHA-256 검증을 모두 통과해야 하므로 서명 키 없이는 코드를 실행할 수 없다. 빌드 때의 `pip` 설치는 버전·해시를 고정한 `requirements.txt`를 `--require-hashes`로 받아 보호한다.
-- **다음에 옮길 조건.** `winsdk==1.0.0b10`은 cp313·cp314 Windows 휠이 없고(sdist만 있음), `PySide6`는 3.15 미만만 지원한다. `winsdk`를 대신할 winrt 계열 패키지를 확인한 뒤 3.14.10 이상(CVE 수정, `win32` x64 제공)으로 옮긴다. 이번에는 3.14로 옮기지 않는다.
+Windows x64 릴리스는 [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215)의 고정된 CPython 3.12.16을 사용합니다. 이 버전은 CVE-2026-115557 수정이 포함됩니다. 릴리스 작업은 다운로드의 SHA-256을 확인한 뒤에만 풉니다. 실행한 인터프리터 버전과 번들 라이선스 전문도 고정 파일과 대조합니다. CPython 3.12용 Windows 휠의 해시 고정, 설치 파일 서명·빌드 증명, 미서명 초안의 공개 차단은 동일합니다.
