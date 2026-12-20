@@ -21,37 +21,37 @@ def _raw_captures_dir() -> Optional[str]:
 def _migrate_captures_dir(original: str, resolved: Path) -> None:
     """처음 읽은 상대 경로가 그대로일 때만 절대 경로로 바꾼다.
     그사이 읽지 못했거나 다른 폴더로 바뀌었으면 기존 설정을 건드리지 않는다."""
-    data = read_json_dict_or_none(settings_path())
-    if data is None or data.get("captures_dir") != original:
-        return
-    data["captures_dir"] = str(resolved)
-    try:
-        write_json(settings_path(), data)
-    except OSError:
-        pass  # 다음 실행에 다시 시도한다
+    with _settings_lock:
+        data = read_json_dict_or_none(settings_path())
+        if data is None or data.get("captures_dir") != original:
+            return
+        data["captures_dir"] = str(resolved)
+        try:
+            write_json(settings_path(), data)
+        except OSError:
+            pass  # 다음 실행에 다시 시도한다
 
 
 def _stored_captures_dir() -> Optional[Path]:
     """설정에 적어 둔 저장 폴더. 1.0.9 이하가 상대 경로로 적어 둔 값은 그때처럼
     실행 위치 기준으로 풀어 같은 곳을 이어 쓰고, 다음 실행부터 실행 위치가 바뀌어도
     유지되게 절대 경로로 이관한다. 쓸 수 없는 경로면 None."""
-    with _settings_lock:
-        raw = _raw_captures_dir()
-        if raw is None:
-            return None
-        try:
-            chosen = Path(raw).expanduser()
-            relative = not chosen.is_absolute()
-            if relative:
-                chosen = Path.cwd() / chosen
-            resolved = resolved_safe_path(chosen)
-        except (OSError, RuntimeError, ValueError):
-            return None
-        if resolved is None:
-            return None
+    raw = _raw_captures_dir()
+    if raw is None:
+        return None
+    try:
+        chosen = Path(raw).expanduser()
+        relative = not chosen.is_absolute()
         if relative:
-            _migrate_captures_dir(raw, resolved)
-        return resolved
+            chosen = Path.cwd() / chosen
+        resolved = resolved_safe_path(chosen)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if resolved is None:
+        return None
+    if relative:
+        _migrate_captures_dir(raw, resolved)
+    return resolved
 
 
 def get_captures_dir() -> Path:
@@ -78,17 +78,19 @@ def saved_elsewhere(path: Path) -> bool:
 
 
 def set_captures_dir(path: Optional[Path]) -> bool:
+    resolved = None
+    if path is not None:
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            return False
+        resolved = resolved_safe_path(p)
+        if resolved is None:
+            return False
     with _settings_lock:
         data = read_json_dict(settings_path())
-        if path is None:
+        if resolved is None:
             data.pop("captures_dir", None)
         else:
-            p = Path(path).expanduser()
-            if not p.is_absolute():
-                return False
-            resolved = resolved_safe_path(p)
-            if resolved is None:
-                return False
             data["captures_dir"] = str(resolved)
         write_json(settings_path(), data)
         return True

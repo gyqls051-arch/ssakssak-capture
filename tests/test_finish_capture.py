@@ -4,6 +4,7 @@ import math
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -387,6 +388,81 @@ def test_new_folder_chosen_while_migrating_is_not_overwritten(monkeypatch, tmp_p
     saved = json.loads(settings_file.read_text(encoding="utf-8"))
     assert saved["captures_dir"] == str(new_folder.resolve())
     assert saved["other"] == 1
+
+
+def test_folder_choice_does_not_wait_for_slow_path_lookup(monkeypatch, tmp_path):
+    """배경 녹화 복구가 네트워크 경로를 푸는 동안에도 로컬 폴더 선택은 잠금을 기다리지 않는다."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    user_root = tmp_path / "user" / ".ssakkimchi"
+    user_root.mkdir(parents=True)
+    settings_file = user_root / "settings.json"
+    settings_file.write_text('{"captures_dir": "existing-captures", "other": 1}', encoding="utf-8")
+    new_folder = tmp_path / "새 폴더"
+    real_resolve = settings.resolved_safe_path
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_resolve(candidate):
+        if threading.current_thread().name == "recover-recordings":
+            entered.set()
+            release.wait(5)
+        return real_resolve(candidate)
+
+    monkeypatch.setattr(settings, "resolved_safe_path", slow_resolve)
+    recovery = threading.Thread(target=settings.get_captures_dir, name="recover-recordings", daemon=True)
+    recovery.start()
+    chosen = []
+    try:
+        assert entered.wait(5)
+        chooser = threading.Thread(target=lambda: chosen.append(settings.set_captures_dir(new_folder)),
+                                   name="settings-dialog", daemon=True)
+        chooser.start()
+        chooser.join(1.0)
+        assert not chooser.is_alive(), "폴더 선택이 배경 경로 조회를 기다리며 멈췄다"
+    finally:
+        release.set()
+        recovery.join(5)
+    assert chosen == [True]
+    saved = json.loads(settings_file.read_text(encoding="utf-8"))
+    assert saved == {"captures_dir": str(new_folder.resolve()), "other": 1}
+
+
+def test_setting_folder_does_not_block_reading_settings(monkeypatch, tmp_path):
+    """설정 변경이 새 경로를 푸는 동안에도 설정 읽기는 잠금을 기다리지 않는다."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    user_root = tmp_path / "user" / ".ssakkimchi"
+    user_root.mkdir(parents=True)
+    settings_file = user_root / "settings.json"
+    old_folder = tmp_path / "old"
+    settings_file.write_text(json.dumps({"captures_dir": str(old_folder)}), encoding="utf-8")
+    real_resolve = settings.resolved_safe_path
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_resolve(candidate):
+        if threading.current_thread().name == "settings-dialog":
+            entered.set()
+            release.wait(5)
+        return real_resolve(candidate)
+
+    monkeypatch.setattr(settings, "resolved_safe_path", slow_resolve)
+    saved, reads = [], []
+    dialog = threading.Thread(target=lambda: saved.append(settings.set_captures_dir(tmp_path / "새 폴더")),
+                              name="settings-dialog", daemon=True)
+    dialog.start()
+    try:
+        assert entered.wait(5)
+        reader = threading.Thread(target=lambda: reads.append(settings.saved_elsewhere(tmp_path / "a.png")),
+                                  name="recover-recordings", daemon=True)
+        reader.start()
+        reader.join(1.0)
+        assert not reader.is_alive(), "설정 읽기가 경로 풀이를 기다리며 멈췄다"
+    finally:
+        release.set()
+        dialog.join(5)
+    assert saved == [True]
+    assert reads == [True]
 
 
 def test_migration_skips_writing_when_settings_cannot_be_read_again(monkeypatch, tmp_path):
