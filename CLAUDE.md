@@ -67,7 +67,7 @@ package.bat
 - **PyInstaller 번들 시 `sys._MEIPASS`** 안에 `bin/ffmpeg.exe` + `assets/` 들어감. 개발 환경에선 프로젝트 루트 기준으로 찾도록 fallback 처리됨.
 - **single_instance** 타임아웃: 200ms → 800ms × 3회 retry (시스템 부하 시 false negative 방지).
 - **실행 중 설치 덮어쓰기 검증은 offscreen으로는 불가.** Inno Restart Manager가 앱 창에 종료 메시지를 보내야 하는데 offscreen 앱에는 창이 없고, 서로 다른 Windows 데스크톱 간 스레드 메시지도 닿지 않는다. 화면에 창을 띄우지 않고 검증하려면 앱과 설치 프로그램을 같은 숨은 Windows 데스크톱(`CreateDesktopW`)에서 띄운다.
-- **새 사용자 기본 저장 폴더는 Windows 사진 폴더 아래 `싹싹캡처`.** `SHGetKnownFolderPath(FOLDERID_Pictures)`로 실제 위치(OneDrive 이동 반영)를 읽고, 못 쓰면 예전 기본 폴더로 떨어진다. 이미 쓰던 사용자는 `settings.json`·`palette.json`·`~/.ssakkimchi/captures` 중 하나라도 있으면 예전 폴더를 그대로 쓴다(파일·폴더를 옮기지 않음). 새 사용자가 처음 고른 폴더는 `settings.json`의 `captures_dir`에 남겨 이후에도 유지한다. 설정 화면 표시는 `paths.display_folder()`가 `사진 > 싹싹캡처`처럼 보여 준다.
+- **새 사용자 기본 저장 폴더는 Windows 사진 폴더 아래 `싹싹캡처`.** `SHGetKnownFolderPath(FOLDERID_Pictures)`를 `KF_FLAG_DONT_VERIFY`로 읽어 실제 위치(OneDrive 이동 반영)를 얻고, 못 쓰면 예전 기본 폴더로 떨어진다. 이미 쓰던 사용자는 `settings.json`·`palette.json`·`recordings.json`·`~/.ssakkimchi/captures` 중 하나라도 `os.path.lexists`로 남아 있으면(끊긴 링크·junction 포함, 확인 실패 시도 기존) 예전 폴더를 그대로 쓴다(파일·폴더를 옮기지 않음). 새 사용자가 처음 고른 폴더는 `settings.json`의 `captures_dir`에 남겨 이후에도 유지한다. 설정 화면 표시는 `paths.display_folder()`가 사진 폴더만 조회하고 resolve 없이 `사진 > 싹싹캡처`처럼 보여 준다.
 
 ---
 
@@ -151,6 +151,7 @@ package.bat
 - **19차** (2026-12-20): **저장 경로 잠금 수정 (미푸시, 로컬 커밋 `9234063`)** — 저장 폴더 확인·이관 준비를 설정 RLock 밖으로 옮겨, 느린 네트워크 경로나 잠긴 폴더 조회 동안 설정 저장/읽기가 함께 멈추지 않게 함. 결과: `C:/Temp/ssak-finish/capture/FIX-3.md`.
 - **20차** (2026-12-20): **설치 바로가기 보존 + v1.0.9 최종 로컬 검증 (미푸시, 로컬 커밋 `213fd75`)** — Inno `[InstallDelete]`의 바탕화면 링크 정리를 `desktopicon` 작업 선택 때만 적용하고, 같은 이름이라도 우리가 만든 링크가 아니면 덮지 않게 `[Icons]`에 `IsOurShortcutOrMissing` 검사 추가. 전체 pytest 598 passed/19 skipped, Python 3.12.10 해시 고정 venv 빌드, 빌드 exe 숨김 스모크 2회, 시험 AppId 설치 행렬(신규/재설치/구형식 덮어쓰기/실행 중 덮어쓰기/제거 후 데이터 보존) 통과. 실행 중 덮어쓰기는 앱과 설치 프로그램을 같은 숨은 데스크톱에서 띄워 검증. 최종 증거: `C:/Temp/ssak-finish/capture/FINAL.md`.
 - **21차** (2026-12-20): **화면 마무리 3건 (미푸시, 로컬 커밋)** — 도크 세로·가로 끝에 접기와 구분선으로 나눈 X(끄기) 단추(툴팁 `싹싹캡처 끄기`, 기존 종료 경로·녹화 확인·종료 배너 그대로), 처음 안내를 제목 `이렇게 쓰면 돼요`·단축키 4개 키 모양·복사/저장 안내·저장 폴더 열기·`끌 때는 도크의 X`·`시작하기`로 축약(겹침 설명은 단축키 설정 창에 추가), 새 사용자 기본 저장 폴더를 Windows 사진 폴더 아래 `싹싹캡처`로(기존 사용자 폴더·파일 불변, 설정 화면 `사진 > 싹싹캡처`). 결과: `C:/Temp/ssak-finish/capture/POLISH.md`.
+- **22차** (2026-12-20): **검토-4 지적 3건 수정 (미푸시, 로컬 커밋)** — 기존 사용자 판단에 `recordings.json` 추가·`os.path.lexists`(끊긴 junction 포함, 오류 시 기존) 사용, 끊긴 예전 captures junction에서 `get_captures_dir`가 예외 없이 그 경로를 돌려주게 함. 사진 폴더는 `KF_FLAG_DONT_VERIFY`로만 읽고 바탕 화면·문서·다운로드 조회 제거, 표시는 resolve 없이 `relative_to`. Inno `[Icons]`의 미리 펼친 경로를 `IsOurShortcutPath`로 넘겨 `ExpandConstant` 한 번만 하게 함. 결과: `C:/Temp/ssak-finish/capture/POLISH.md` 끝.
 
 ---
 

@@ -92,8 +92,8 @@ Type: files; Name: "{userdesktop}\{#MyOldAppName}.lnk"; Check: IsOurShortcut('{u
 
 [Icons]
 ; 시작 메뉴에는 폴더 없이 바로가기 하나만 둔다.
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Check: IsOurShortcutOrMissing(ExpandConstant('{autoprograms}\{#MyAppName}.lnk'))
-Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Tasks: desktopicon; Check: IsOurShortcutOrMissing(ExpandConstant('{userdesktop}\{#MyAppName}.lnk'))
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Check: IsOurShortcutOrMissing('{autoprograms}\{#MyAppName}.lnk')
+Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Tasks: desktopicon; Check: IsOurShortcutOrMissing('{userdesktop}\{#MyAppName}.lnk')
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyFileName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
@@ -102,13 +102,13 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 // 이 앱의 실행 파일(또는 이 앱 폴더의 제거 프로그램)을 가리키고 실행 인수와 단축키가 없을 때만 True.
 // 사용자가 다른 프로그램으로 바꾼 바로가기와 읽지 못한 바로가기는 남긴다.
 // Shell.Application 은 한글 파일 이름을 시스템 언어와 상관없이 읽는다.
-function IsOurShortcut(Link: String): Boolean;
+// Path는 이미 펼친 경로다. 실제 폴더 이름에 든 중괄호를 다시 펼치지 않는다.
+function IsOurShortcutPath(Path: String): Boolean;
 var
   Shell, Folder, Item, Shortcut: Variant;
-  Path, Target, TargetName: String;
+  Target, TargetName: String;
 begin
   Result := False;
-  Path := ExpandConstant(Link);
   if not FileExists(Path) then
     Exit;
   try
@@ -131,9 +131,17 @@ begin
   end;
 end;
 
-function IsOurShortcutOrMissing(Link: String): Boolean;
+function IsOurShortcut(Link: String): Boolean;
 begin
-  Result := (not FileExists(Link)) or IsOurShortcut(Link);
+  Result := IsOurShortcutPath(ExpandConstant(Link));
+end;
+
+function IsOurShortcutOrMissing(Link: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant(Link);
+  Result := (not FileExists(Path)) or IsOurShortcutPath(Path);
 end;
 
 [Run]

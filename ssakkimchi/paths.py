@@ -28,13 +28,11 @@ def _guid(data1: int, data2: int, data3: int, tail: str) -> _GUID:
 
 
 _FOLDERID_PICTURES = _guid(0x33E28130, 0x4E1E, 0x4676, "835A98395C3BC3BB")
-_FOLDERID_DESKTOP = _guid(0xB4BFCC3A, 0xDB2C, 0x424C, "B0297FE99A87C641")
-_FOLDERID_DOCUMENTS = _guid(0xFDD39AD0, 0x238F, 0x46AF, "ADB46C85480369C7")
-_FOLDERID_DOWNLOADS = _guid(0x374DE290, 0x123F, 0x4565, "916439C4925E467B")
+_KF_FLAG_DONT_VERIFY = 0x00004000
 
 
-def _known_folder(folder_id: _GUID) -> Optional[Path]:
-    """Windows가 알려 주는 실제 폴더. OneDrive로 옮겼으면 그 위치를 돌려준다."""
+def pictures_dir() -> Optional[Path]:
+    """Windows가 알려 주는 실제 사진 폴더. OneDrive로 옮겼으면 그 위치를 돌려준다."""
     if not hasattr(ctypes, "WinDLL"):
         return None
     try:
@@ -47,7 +45,8 @@ def _known_folder(folder_id: _GUID) -> Optional[Path]:
         ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
         ole32.CoTaskMemFree.restype = None
         path_ptr = ctypes.c_void_p()
-        hr = shell32.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(path_ptr))
+        hr = shell32.SHGetKnownFolderPath(
+            ctypes.byref(_FOLDERID_PICTURES), _KF_FLAG_DONT_VERIFY, None, ctypes.byref(path_ptr))
         if hr != 0 or not path_ptr.value:
             return None
         try:
@@ -59,35 +58,17 @@ def _known_folder(folder_id: _GUID) -> Optional[Path]:
         return None
 
 
-def pictures_dir() -> Optional[Path]:
-    return _known_folder(_FOLDERID_PICTURES)
-
-
-def _display_roots():
-    return [
-        (pictures_dir(), "사진"),
-        (_known_folder(_FOLDERID_DESKTOP), "바탕 화면"),
-        (_known_folder(_FOLDERID_DOCUMENTS), "문서"),
-        (_known_folder(_FOLDERID_DOWNLOADS), "다운로드"),
-    ]
-
-
 def display_folder(path: Path) -> str:
     """설정·안내에 보여 줄 읽기 쉬운 폴더 이름. 사진 폴더 아래면 '사진 > 싹싹캡처'."""
-    try:
-        target = Path(path).expanduser().resolve(strict=False)
-    except (OSError, RuntimeError, ValueError):
-        return str(path)
-    for root, name in _display_roots():
-        if root is None:
-            continue
+    target = Path(path)
+    pictures = pictures_dir()
+    if pictures is not None:
         try:
-            rel = target.relative_to(root.expanduser().resolve(strict=False))
-        except (ValueError, OSError, RuntimeError):
-            continue
-        if not rel.parts:
-            return name
-        return " > ".join((name, *rel.parts))
+            rel = target.relative_to(pictures)
+        except ValueError:
+            pass
+        else:
+            return " > ".join(("사진", *rel.parts)) if rel.parts else "사진"
     parts = target.parts
     return " > ".join(parts[-2:]) if len(parts) >= 2 else (target.name or str(target))
 
@@ -102,6 +83,10 @@ def settings_path() -> Path:
 
 def update_prefs_path() -> Path:
     return user_root() / "update_prefs.json"
+
+
+def recordings_path() -> Path:
+    return user_root() / "recordings.json"
 
 
 _FORBIDDEN_PREFIXES = (
@@ -150,23 +135,21 @@ def is_safe_user_path(candidate: Path) -> bool:
 def pictures_captures_dir() -> Optional[Path]:
     """새 사용자의 기본 저장 폴더 후보: Windows 사진 폴더 아래 '싹싹캡처'."""
     pictures = pictures_dir()
-    if pictures is None:
-        return None
+    return resolved_safe_path(pictures / APP_NAME) if pictures is not None else None
+
+
+def _present(path: Path) -> bool:
     try:
-        if pictures.exists() and not pictures.is_dir():
-            return None
-    except OSError:
-        return None
-    return resolved_safe_path(pictures / APP_NAME)
+        return os.path.lexists(path)
+    except (OSError, ValueError):
+        return True
 
 
 def has_existing_user_data() -> bool:
-    """이미 이 앱을 쓰던 사용자인지. 설정·팔레트 파일이나 예전 기본 폴더가 있으면 그렇다."""
-    try:
-        return (settings_path().exists() or palette_path().exists()
-                or legacy_captures_dir().exists())
-    except OSError:
-        return True
+    """이미 이 앱을 쓰던 사용자인지. 설정·팔레트·녹화 기록·예전 캡처 폴더 중 하나라도
+    자리에 있으면(끊긴 링크·junction 포함) 그렇다. 확인하지 못하면 기존 사용자 쪽으로 본다."""
+    return any(_present(path) for path in (
+        settings_path(), palette_path(), recordings_path(), legacy_captures_dir()))
 
 
 def default_captures_dir() -> Path:
