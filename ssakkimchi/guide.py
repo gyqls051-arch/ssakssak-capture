@@ -4,54 +4,71 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFontMetrics
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from . import ui
 from .actions import ACTIONS, default_hotkeys
 from .hotkeys import pynput_to_qt
-from .tokens import APP_NAME
+from .paths import display_folder
+from .tokens import COLORS
 
 WIDTH = 520
 
 
-def _shortcut_line() -> str:
-    """기본 단축키 안내. actions.py 의 기본값에서 만든다."""
-    defaults = default_hotkeys()
-    picks = [a for a in ACTIONS if a.key in ("region", "full", "window", "scroll")]
-    return " · ".join(f"{a.label} {pynput_to_qt(defaults[a.key])}" for a in picks)
+class KeyCap(QLabel):
+    """단축키 글쇠 모양."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.setAlignment(Qt.AlignCenter)
+        self.setFont(ui.font(13, 760))
+        width = max(28, QFontMetrics(self.font()).horizontalAdvance(text) + 20)
+        self.setFixedSize(width, 28)
+        self.setStyleSheet(
+            f"QLabel {{ color: {COLORS['ink']}; background: {COLORS['soft']};"
+            f" border: 1px solid {COLORS['line_strong']}; border-radius: 7px;"
+            f" padding: 0 9px; }}")
 
 
 class GuideDialog(ui.Dialog):
     folder_requested = Signal()
 
     def __init__(self, folder: Optional[Path] = None, parent: Optional[QWidget] = None) -> None:
-        super().__init__("처음 사용 안내", parent=parent)
+        super().__init__("이렇게 쓰면 돼요", parent=parent)
         self.setFixedWidth(WIDTH)
         self.body.setSpacing(6)
 
-        def section(title: str) -> None:
-            self.body.addSpacing(8)
-            self.body.addWidget(ui.label(title, 15, 840))
+        defaults = default_hotkeys()
+        picks = [a for a in ACTIONS if a.key in ("region", "full", "window", "scroll")]
+        shortcuts = QVBoxLayout()
+        shortcuts.setSpacing(8)
+        for action in picks:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            name = ui.label(action.label, 15, 700)
+            name.setFixedWidth(96)
+            row.addWidget(name)
+            keys = pynput_to_qt(defaults[action.key]).split("+")
+            for i, key in enumerate(keys):
+                if i:
+                    row.addWidget(ui.label("+", 13, 560, "mute"))
+                cap = KeyCap(key)
+                cap.setAccessibleName(f"{action.label} {key}")
+                row.addWidget(cap)
+            row.addStretch(1)
+            shortcuts.addLayout(row)
+        self.body.addLayout(shortcuts)
 
-        def line(text: str, color: str = "ink") -> None:
-            self.body.addWidget(ui.label(text, 14, 560, color, wrap=True))
-
-        self.body.addWidget(ui.label(
-            "도크는 화면 가장자리에 떠 있고, 트레이 아이콘에도 남아 있습니다.", 15, 760))
-
-        section("기본 단축키")
-        line(_shortcut_line())
-        line("지금 쓰는 단축키와 다를 수 있습니다. 설정 → 단축키에서 확인하거나 바꿀 수 있습니다.", "mute")
-
-        section("캡처하기")
-        line("부분 캡처: 마우스가 있는 모니터 한 화면 안에서 드래그합니다. Esc·우클릭으로 취소합니다.")
-        line("창 캡처: 캡처할 창에 마우스를 올리고 클릭합니다. Esc·우클릭으로 취소합니다.")
-        line("캡처한 그림은 클립보드에 복사되고, 저장 폴더에 PNG 파일로도 저장됩니다.")
-
+        self.body.addSpacing(8)
+        self.body.addWidget(ui.label("캡처하면 바로 복사되고, 폴더에도 저장돼요", 15, 760, wrap=True))
         folder_row = QHBoxLayout()
         folder_row.setSpacing(10)
-        self.folder_label = ui.ElidedLabel(str(folder) if folder is not None else "저장 폴더를 확인할 수 없음", 14)
+        text = display_folder(folder) if folder is not None else "저장 폴더를 확인할 수 없음"
+        self.folder_label = ui.ElidedLabel(text, 14)
+        if folder is not None:
+            self.folder_label.setToolTip(str(folder))
         self.folder_label.setAccessibleName(f"저장 폴더 {folder}" if folder is not None else "저장 폴더")
         folder_row.addWidget(self.folder_label, 1)
         self.folder_button = ui.button("저장 폴더 열기", "line", icon="folder")
@@ -59,17 +76,13 @@ class GuideDialog(ui.Dialog):
         folder_row.addWidget(self.folder_button)
         self.body.addLayout(folder_row)
 
-        section("도크와 트레이")
-        line("도크를 닫아도 트레이 아이콘에 남습니다. 트레이 아이콘을 누르면 도크를 다시 엽니다.")
-        line(f"완전히 끄려면 도크 우클릭 또는 트레이 우클릭 → '{APP_NAME} 종료'를 누릅니다.")
-        line("단축키가 동작하지 않으면 다른 앱과 겹칠 수 있습니다. "
-             "설정 → 단축키 → 테스트로 확인한 뒤 다른 키로 바꿔 주세요.", "mute")
         self.body.addSpacing(8)
+        self.body.addWidget(ui.label("끌 때는 도크의 X", 15, 760))
 
+        self.body.addSpacing(8)
         foot = QHBoxLayout()
-        foot.addWidget(ui.label("이 안내는 설정 → 처음 안내에서 다시 볼 수 있습니다.", 13, 560, "mute"))
         foot.addStretch(1)
-        self.ok_button = ui.button("확인", "black", 44, px=16)
+        self.ok_button = ui.button("시작하기", "black", 44, px=16)
         self.ok_button.setDefault(True)
         self.ok_button.clicked.connect(self.accept)
         foot.addWidget(self.ok_button)

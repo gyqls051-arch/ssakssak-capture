@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from . import ui
+from .paths import display_folder
 from .tokens import APP_NAME, COLORS, RADIUS
 from .update_check import UpdateAlertPrefs
 
@@ -182,7 +183,7 @@ class SettingsDialog(ui.Dialog):
             self.prtsc_release_requested.emit()
 
     def show_folder(self, folder: Optional[Path]) -> None:
-        text = " / ".join(folder.parts[-2:]) if folder is not None else "폴더를 열 수 없음"
+        text = display_folder(folder) if folder is not None else "폴더를 열 수 없음"
         shown = self.folder_button.fontMetrics().elidedText(text, Qt.ElideMiddle, 200)
         self.folder_button.setText(shown)
         self.folder_button.setToolTip(str(folder or ""))

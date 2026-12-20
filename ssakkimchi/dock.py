@@ -66,7 +66,7 @@ _HORIZONTAL = (
 _VERTICAL = (
     DockSize(True, 57, 92, 23, 13, 44, 10, 2, 11),
     DockSize(False, 44, 44, 24, 0, 36, 8, 2, 11),
-    *(DockSize(False, 32, 32, 19, 0, 28, 7, 0, 7, lanes) for lanes in (1, 2, 3)),
+    *(DockSize(False, 32, 32, 19, 0, 28, 7, 0, 7, lanes) for lanes in (1, 2, 3, 4)),
 )
 _TUCK = 32
 
@@ -274,8 +274,8 @@ class Dock(QWidget):
     def _length(self, size: DockSize) -> int:
         """이 치수로 만들었을 때 도크의 긴 쪽 길이."""
         horizontal = self.orientation() == "horizontal"
-        total = size.logo + _TUCK + size.padding * 2 + (2 * 8 if horizontal and size.labels else 0)
-        parts = 2
+        total = size.logo + _TUCK * 2 + size.padding * 2 + (2 * 8 if horizontal and size.labels else 0)
+        parts = 3  # 앱 아이콘, 접기 단추, 끄기 단추
         for group in self._groups():
             if size.labels and horizontal:
                 rows = [self._button_width(item, size) for item in group]
@@ -283,7 +283,7 @@ class Dock(QWidget):
                 rows = [size.button] * -(-len(group) // size.lanes)
             total += sum(rows)
             parts += len(rows)
-        separators = len(self._groups()) - 1
+        separators = len(self._groups())  # 그룹 사이 + 접기·끄기 단추 사이
         return total + separators * size.separator + size.gap * (parts + separators - 1)
 
     def _best_size(self, screen=None) -> DockSize:
@@ -357,6 +357,11 @@ class Dock(QWidget):
         self._tuck_btn = ui.icon_button("chevron_right", "가장자리에 숨기기", size=_TUCK, glyph=18)
         self._tuck_btn.clicked.connect(self.toggle_tuck)
         column.addWidget(self._tuck_btn, alignment=cross_align)
+
+        column.addWidget(self._make_separator(is_vertical, size), alignment=cross_align)
+        self._quit_btn = ui.icon_button("close", f"{APP_NAME} 끄기", size=_TUCK, glyph=18)
+        self._quit_btn.clicked.connect(self.quit_requested.emit)
+        column.addWidget(self._quit_btn, alignment=cross_align)
         self._update_tuck_button()
 
         column.addStretch(1)

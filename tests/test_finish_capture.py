@@ -35,7 +35,8 @@ def test_first_run_guide_shows_once_and_can_be_reopened(launch, home, qapp):  # 
     guide = app._guide_dialog
     assert isinstance(guide, GuideDialog) and guide.isVisible()
     text = "\n".join(label.text() for label in guide.findChildren(QLabel))
-    for word in ("클립보드", "저장 폴더", "트레이", "종료", "우클릭", "단축키", "모니터"):
+    for word in ("이렇게 쓰면 돼요", "부분 캡처", "전체 캡처", "창 캡처", "스크롤 캡처",
+                 "캡처하면 바로 복사되고, 폴더에도 저장돼요", "끌 때는 도크의 X"):
         assert word in text, word
 
     opened = []
