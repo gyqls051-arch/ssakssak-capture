@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QImage
+from PySide6.QtGui import QCloseEvent, QColor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication
 
 from conftest import ROOT
@@ -206,6 +206,72 @@ def test_drag_is_kept_inside_the_monitor_where_it_started(qapp, monkeypatch):
     assert all(not s.isVisible() for s in overlay.surfaces())
 
 
+def test_begin_failure_cleans_every_window_and_frame(qapp, monkeypatch):
+    primary, right, physical = two_screens(monkeypatch)
+    calls = []
+
+    def grab(region):
+        calls.append(region)
+        if len(calls) > 1:
+            raise OSError("mss failed")
+        image = QImage(region["width"], region["height"], QImage.Format_ARGB32)
+        image.fill(QColor("white"))
+        return image
+
+    monkeypatch.setattr(region_capture, "grab_qimage", grab)
+    overlay = region_capture.RegionCaptureOverlay()
+    cancelled = []
+    overlay.cancelled.connect(lambda: cancelled.append(1))
+
+    overlay.begin(freeze=True)
+    assert cancelled == [1]
+    assert not overlay._filter_installed
+    for surface in overlay.surfaces():
+        assert not surface.isVisible()
+        assert surface._frozen is None and surface._frozen_pm.isNull()
+        assert surface._start is None and surface._end is None
+
+
+def test_finish_failure_cleans_every_window_and_frame(qapp, monkeypatch):
+    primary, right, physical = two_screens(monkeypatch)
+
+    def grab(region):
+        raise OSError("grab failed")
+
+    monkeypatch.setattr(region_capture, "grab_qimage", grab)
+    overlay = region_capture.RegionCaptureOverlay()
+    cancelled = []
+    overlay.cancelled.connect(lambda: cancelled.append(1))
+    overlay.begin(freeze=False)
+    target = surface_for(overlay, right)
+    target.mousePressEvent(left_event((100, 100)))
+    target.mouseReleaseEvent(left_event((299, 299)))
+
+    assert cancelled == [1]
+    assert not overlay._filter_installed
+    for surface in overlay.surfaces():
+        assert not surface.isVisible()
+        assert surface._frozen is None and surface._frozen_pm.isNull()
+
+
+def test_closing_one_window_closes_every_selection_window(qapp, monkeypatch):
+    primary, right, physical = two_screens(monkeypatch)
+    install_grab(monkeypatch, physical, {})
+    overlay = region_capture.RegionCaptureOverlay()
+    cancelled = []
+    overlay.cancelled.connect(lambda: cancelled.append(1))
+    overlay.begin(freeze=True)
+    assert all(surface.isVisible() for surface in overlay.surfaces())
+
+    QApplication.sendEvent(surface_for(overlay, right), QCloseEvent())
+
+    assert cancelled == [1]
+    assert not overlay._filter_installed
+    for surface in overlay.surfaces():
+        assert not surface.isVisible()
+        assert surface._frozen is None and surface._frozen_pm.isNull()
+
+
 def _launch_with_screens(launch, monkeypatch):  # noqa: F811
     app = launch()
     primary = FakeScreen(QRect(0, 0, 1920, 1080), 1.0, "primary")
@@ -293,6 +359,41 @@ def test_recording_still_blocks_selection_that_would_be_filmed_on_any_screen(lau
     assert len(app._shared_region_overlay.surfaces()) == 2
     app._shared_region_overlay._cancel()
     assert not any(s.isVisible() for s in app._shared_region_overlay.surfaces())
+
+
+@pytest.mark.parametrize("mode", ["region", "ocr", "scroll"])
+def test_recording_does_not_show_selection_on_a_monitor_that_cannot_be_excluded(launch, monkeypatch, mode):  # noqa: F811
+    app, primary, right = _launch_with_screens(launch, monkeypatch)
+    monkeypatch.setattr(app._recorder, "is_active", lambda: True)
+    monkeypatch.setattr(app._recorder, "is_saving", lambda: False)
+    if mode == "ocr":
+        monkeypatch.setattr(app_module, "ocr_available", lambda: True)
+    shared = app._shared_region_overlay
+
+    def fake_exclude(widget):
+        return widget is shared
+
+    monkeypatch.setattr(app_module, "exclude_from_capture", fake_exclude)
+    monkeypatch.setattr(region_capture, "exclude_from_capture", fake_exclude)
+    app._record_region_rect = right.geometry()
+    app._on_hotkey(mode)
+    assert pump_app(app, lambda: shared.isVisible(), 2)
+    assert shared.isVisible()
+    assert not surface_for(shared, right).isVisible()
+    assert surface_for(shared, right)._frozen is None
+    shared._cancel()
+    assert not any(surface.isVisible() for surface in shared.surfaces())
+
+
+def test_app_quit_hides_selection_windows_and_frames(launch, monkeypatch):  # noqa: F811
+    app, primary, right = _launch_with_screens(launch, monkeypatch)
+    app._on_hotkey("region")
+    assert pump_app(app, lambda: app._shared_region_overlay.isVisible(), 2)
+    overlay = app._shared_region_overlay
+    app.quit()
+    assert not any(surface.isVisible() for surface in overlay.surfaces())
+    for surface in overlay.surfaces():
+        assert surface._frozen is None and surface._frozen_pm.isNull()
 
 
 @pytest.mark.skipif(not FFMPEG.is_file(), reason="번들 ffmpeg 없음")

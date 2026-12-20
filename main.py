@@ -73,6 +73,7 @@ def main():
     app.aboutToQuit.connect(ssakkimchi._restore_prtsc_on_exit)
     # 같은 경로에서 녹화 중이던 영상도 열리는 파일로 마무리한다.
     app.aboutToQuit.connect(ssakkimchi._recorder.cancel)
+    app.aboutToQuit.connect(ssakkimchi._shared_region_overlay.dismiss)
 
     try:
         ssakkimchi.start()

@@ -53,6 +53,7 @@ from .ssak_installer import Client as UpdateClient, Config as UpdateConfig
 
 
 log = get_logger("app")
+from . import region_capture as region_capture_module
 from .region_capture import RegionCaptureOverlay
 from .shell_utils import reveal_in_explorer
 from .storage import load_data, prtsc_record, save_data
@@ -686,7 +687,11 @@ class SsakKimchiApp:
             ov.cancelled.connect(self._on_record_overlay_cancelled)
         # region/ocr은 픽셀을 grab하므로 프리즈 프레임(레이스 없음),
         # record/gif/scroll은 rect만 필요해서 라이브 화면 유지
-        ov.begin(freeze=mode in ("region", "ocr"))
+        require_excluded = self._recorder.is_active() and not self._recorder.is_saving()
+        shown = ov.begin(freeze=mode in ("region", "ocr"), require_excluded=require_excluded)
+        if shown == 0 and require_excluded:
+            Toast.show_text("고르는 화면이 녹화에 찍히므로 열지 않았습니다 · 녹화를 멈춘 뒤 다시 해 주세요",
+                            duration_ms=2600)
 
     def _selection_would_be_filmed(self, every_screen: bool = False) -> bool:
         """고르는 화면을 녹화에서 뺄 수 없는 Windows(10 2004 미만)면, 녹화 중인 화면에서는 열지 않는다."""
@@ -700,7 +705,10 @@ class SsakKimchiApp:
                 screens = [screen] if screen is not None else []
             if not any(screen.geometry().intersects(region) for screen in screens):
                 return False
-        if exclude_from_capture(self._shared_region_overlay):
+        excluded = exclude_from_capture(self._shared_region_overlay)
+        if not excluded:
+            excluded = region_capture_module.exclude_from_capture(self._shared_region_overlay)
+        if excluded:
             return False
         Toast.show_text("고르는 화면이 녹화에 찍히므로 열지 않았습니다 · 녹화를 멈춘 뒤 다시 해 주세요",
                         duration_ms=2600)
@@ -1236,6 +1244,10 @@ class SsakKimchiApp:
             pass
         try:
             self._record_pill.hide_pill()
+        except Exception:
+            pass
+        try:
+            self._shared_region_overlay.dismiss()
         except Exception:
             pass
         try:
