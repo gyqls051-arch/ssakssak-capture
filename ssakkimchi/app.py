@@ -190,7 +190,8 @@ class SsakKimchiApp:
             )
         if not self._data["settings"].get("guide_seen"):
             self.show_guide()
-        self._announce_update_outcome()
+        # 안내의 '다시 설치하기'가 앱을 끝내려면 이벤트 루프가 돌고 있어야 한다. start() 안에서 바로 띄우면 그때 부른 종료를 Qt 가 무시한다.
+        QTimer.singleShot(0, self._announce_update_outcome)
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
         self._check_updates_at_start()
 
