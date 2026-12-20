@@ -325,7 +325,8 @@ def test_installer_relaunches_after_the_marker_and_keeps_the_app_rules():
     step = common.split("procedure CurStepChanged", 1)[1]
     assert step.index("SaveStringToFile(ExpandConstant('{app}\\install-complete.txt')") < step.index("RelaunchApp();")
     assert "ssInstall" in step and "DeleteFile(ExpandConstant('{app}\\install-complete.txt'))" in step
-    assert "Keep.Count >= 50" in step and "SweepStale(ExpandConstant('{app}\\_internal')" in step
+    assert "SweepStale" not in common and "DelTree" not in common and "RemoveDir(" not in common
+    assert "DeleteUserData" not in common and "CurUninstallStepChanged" not in common
     assert "install-complete.txt" == update_product.INSTALL_MARKER
     assert '#error dist\\{#MyDistDir}\\keep-list.txt' in common
     assert 'MyAppMutex "Local\\SSAKKIMCHI_CAPTURE_SINGLE_INSTANCE_v1"' in app_iss

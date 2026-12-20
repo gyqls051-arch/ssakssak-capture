@@ -594,3 +594,24 @@ def test_app_import_skips_optional_heavy_modules(tmp_path):
                           timeout=60, cwd=str(ROOT))
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "", done.stdout
+
+
+def test_captures_dir_refuses_install_folder_and_per_user_programs(monkeypatch, tmp_path):
+    from ssakkimchi import paths
+
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    programs = tmp_path / "local" / "Programs"
+    install = programs / "싹싹김치 캡처"
+    inside = install / "_internal" / "Videos"
+    inside.mkdir(parents=True)
+    outside = tmp_path / "내 캡처"
+    outside.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(paths.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(paths.sys, "executable", str(install / "싹싹김치 캡처.exe"))
+    for bad in (install, inside, programs, programs / "다른 앱"):
+        assert paths.resolved_safe_path(bad) is None, bad
+        assert settings.set_captures_dir(bad) is False, bad
+    assert paths.resolved_safe_path(outside) == outside.resolve()
+    assert settings.set_captures_dir(outside) is True
+    assert settings.get_captures_dir() == outside.resolve()
