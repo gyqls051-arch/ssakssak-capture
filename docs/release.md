@@ -8,6 +8,7 @@
    - `version_info.txt`: `filevers`, `prodvers`, `FileVersion`, `ProductVersion`
    - `CHANGELOG.md`: "다음 버전" 제목을 새 번호와 날짜로
 2. **확인.** `python tools/check_versions.py`와 전체 시험(`python -m pytest tests`)을 돌립니다. 한 곳이라도 빠지면 검사가 실패하고, `package.bat`도 시작하지 않습니다.
+   - ffmpeg를 쓰는 시험까지 돌리려면 먼저 `python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path('bin/ffmpeg.exe'))"` 로 검증된 번들 ffmpeg를 `bin/ffmpeg.exe`에 받은 뒤 `python -m pytest tests`를 실행합니다.
 3. **빌드해서 켜 보기.** `package.bat` → `dist/`의 설치 파일을 설치하고 캡처와 녹화를 한 번씩 해 봅니다.
 4. **main에 합치고 태그 올리기.** `v1.2.3`처럼 버전과 같은 이름이어야 합니다. GitHub Actions가 다시 빌드합니다.
 5. **공개.**

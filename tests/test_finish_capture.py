@@ -1,4 +1,5 @@
 """마무리 점검: 첫 실행 안내, 단축키 겹침, 보조 모니터 배치, 배율, 저장 경로, 지연 로드."""
+import json
 import math
 import os
 import subprocess
@@ -7,9 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QLabel
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel
 
 from conftest import ROOT
 from ssakkimchi import (actions, capture_preview, capture_storage, coords, distance_overlay, full_capture,
@@ -51,18 +53,67 @@ def test_first_run_guide_shows_once_and_can_be_reopened(launch, home, qapp):  # 
     assert again._guide_dialog is None
 
 
-def test_settings_can_reopen_the_guide(launch, monkeypatch):  # noqa: F811
+def test_guide_opened_from_settings_works_while_settings_is_modal(launch, home, qapp):  # noqa: F811
+    """설정은 exec() 모달이다. 거기서 연 안내도 부모를 설정으로 둬 버튼이 눌려야 한다."""
+    app = launch()
+    if app._guide_dialog is not None:
+        app._guide_dialog.close()
+    opened, seen = [], {}
+    app._dock.open_captures_dir = lambda: opened.append(1)
+
+    def use_settings():
+        settings_dialog = app._settings_dialog
+        seen["modal"] = QApplication.activeModalWidget() is settings_dialog
+        QTest.mouseClick(settings_dialog.guide_button, Qt.LeftButton)
+        guide = app._guide_dialog
+        seen["opened"] = guide is not None and guide.isVisible()
+        seen["parent"] = guide is not None and guide.parent() is settings_dialog
+        seen["still_modal"] = QApplication.activeModalWidget() is settings_dialog
+        if guide is not None:
+            QTest.mouseClick(guide.folder_button, Qt.LeftButton)
+            QTest.mouseClick(guide.ok_button, Qt.LeftButton)
+        seen["closed"] = app._guide_dialog is None
+        settings_dialog.reject()
+
+    QTimer.singleShot(50, use_settings)
+    app.open_settings()
+    assert seen == {"modal": True, "opened": True, "parent": True,
+                    "still_modal": True, "closed": True}
+    assert opened == [1]
+    assert app._settings_dialog is None and app._guide_dialog is None
+
+
+def test_guide_closes_with_the_settings_window(launch, home, qapp):  # noqa: F811
     app = launch()
     if app._guide_dialog is not None:
         app._guide_dialog.close()
 
-    def use(dialog):
-        dialog.guide_button.click()
+    def use_settings():
+        settings_dialog = app._settings_dialog
+        QTest.mouseClick(settings_dialog.guide_button, Qt.LeftButton)
+        assert app._guide_dialog is not None and app._guide_dialog.parent() is settings_dialog
+        settings_dialog.reject()
 
-    monkeypatch.setattr("ssakkimchi.app.SettingsDialog.exec", use)
+    QTimer.singleShot(50, use_settings)
     app.open_settings()
-    assert app._guide_dialog is not None and app._guide_dialog.isVisible()
-    app._guide_dialog.close()
+    assert app._guide_dialog is None
+
+
+def test_guide_opened_before_settings_is_moved_above_it(launch, home, qapp):  # noqa: F811
+    app = launch()
+    guide = app._guide_dialog
+    assert guide is not None and guide.parent() is None
+
+    def use_settings():
+        settings_dialog = app._settings_dialog
+        assert app._guide_dialog is guide and guide.parent() is settings_dialog
+        assert guide.isVisible()
+        QTest.mouseClick(guide.ok_button, Qt.LeftButton)
+        settings_dialog.reject()
+
+    QTimer.singleShot(50, use_settings)
+    app.open_settings()
+    assert app._guide_dialog is None
 
 
 # --- 2. 단축키 겹침 ---
@@ -88,6 +139,34 @@ def test_duplicate_hotkeys_are_refused_not_silently_overwritten(qapp, monkeypatc
     assert manager.registered == {"color": "<alt>+5"}
     assert "<alt>+1" not in listeners[0].mapping and "<alt>+5" in listeners[0].mapping
     manager.stop()
+
+
+def test_same_keys_in_another_order_are_still_a_duplicate(qapp, monkeypatch):
+    """pynput은 Ctrl+Shift+1과 Shift+Ctrl+1을 같은 조합으로 읽는다."""
+    listeners = []
+
+    class Listener:
+        def __init__(self, mapping):
+            self.mapping = mapping
+            listeners.append(self)
+
+        def start(self):
+            pass
+
+        stop = start
+
+    monkeypatch.setattr(hotkeys._pkb, "GlobalHotKeys", Listener)
+    manager = hotkeys.HotkeyManager()
+    ok = manager.start({"region": "<ctrl>+<shift>+1", "full": "<shift>+<ctrl>+1", "color": "<alt>+5"})
+    assert ok
+    assert set(manager.rejected) == {"region", "full"}
+    assert manager.registered == {"color": "<alt>+5"}
+    assert "<ctrl>+<shift>+1" not in listeners[0].mapping and "<shift>+<ctrl>+1" not in listeners[0].mapping
+    manager.stop()
+
+    from ssakkimchi.hotkey_dialog import HotkeyDialog
+    conflicts = HotkeyDialog._find_conflicts({"region": "<ctrl>+<shift>+1", "full": "<shift>+<ctrl>+1"})
+    assert len(conflicts) == 1 and set(next(iter(conflicts.values()))) == {"region", "full"}
 
 
 def test_duplicate_hotkey_message_tells_the_user(launch):  # noqa: F811
@@ -259,12 +338,60 @@ def test_captures_dir_refuses_system_folders(monkeypatch, tmp_path):
     assert settings.get_captures_dir() == good and good.is_dir()
 
 
-def test_relative_saved_folder_in_settings_file_falls_back(monkeypatch, tmp_path):
+def test_relative_saved_folder_is_migrated_not_dropped(monkeypatch, tmp_path):
+    """1.0.9 이하가 상대 경로로 적어 둔 저장 폴더는 그때 쓰던 작업 폴더 기준으로 이관한다."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    user_root = tmp_path / "user" / ".ssakkimchi"
+    user_root.mkdir(parents=True)
+    (user_root / "settings.json").write_text('{"captures_dir": "existing-captures"}', encoding="utf-8")
+
+    expected = (work / "existing-captures").resolve()
+    assert settings.get_captures_dir() == expected and expected.is_dir()
+    saved = json.loads((user_root / "settings.json").read_text(encoding="utf-8"))
+    assert Path(saved["captures_dir"]) == expected
+    assert settings.saved_elsewhere(expected / "a.png") is False
+
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    assert settings.get_captures_dir() == expected
+    assert settings.saved_elsewhere(other / "a.png") is True
+
+
+def test_unusable_saved_folder_reports_the_actual_location(monkeypatch, tmp_path):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     user_root = tmp_path / ".ssakkimchi"
     user_root.mkdir(parents=True)
-    (user_root / "settings.json").write_text('{"captures_dir": "captures"}', encoding="utf-8")
-    assert settings.get_captures_dir() == settings.default_captures_dir()
+    bad = Path(os.environ["SystemRoot"]) / "ssakkimchi-captures"
+    (user_root / "settings.json").write_text(json.dumps({"captures_dir": str(bad)}), encoding="utf-8")
+    default = settings.default_captures_dir()
+    assert settings.get_captures_dir() == default
+    assert settings.saved_elsewhere(default / "x.png") is True
+    assert settings.saved_elsewhere(tmp_path / "elsewhere.png") is True
+
+
+def test_save_image_swaps_in_only_after_the_file_is_complete(monkeypatch, tmp_path):
+    folder = tmp_path / "captures"
+    folder.mkdir()
+    monkeypatch.setattr(capture_storage, "captures_dir", lambda: folder)
+    seen_during_save = []
+
+    class Image:
+        def isNull(self):
+            return False
+
+        def save(self, path, _fmt):
+            seen_during_save.append(sorted(p.name for p in folder.iterdir()))
+            Path(path).write_bytes(b"png")
+            return True
+
+    path = capture_storage.save_image(Image(), "region")
+    assert path is not None and path.parent == folder and path.read_bytes() == b"png"
+    assert seen_during_save == [[f".{path.name}.part"]]
+    assert sorted(p.name for p in folder.iterdir()) == [path.name]
 
 
 def test_failed_save_leaves_no_empty_file(monkeypatch, tmp_path):

@@ -8,9 +8,9 @@
 ## 1. Python 런타임 및 표준 라이브러리
 
 - **라이선스**: Python Software Foundation License (PSF-2.0)
-- **버전**: CPython 3.12.10
+- **버전**: CPython 3.12.16
 - **전문**: 동봉된 `licenses/PSF-2.0.txt`(Windows 배포본의 추가 조건 포함), `licenses/PYTHON-INCORPORATED.txt`(함께 든 구성요소)
-- **소스**: https://www.python.org/ftp/python/3.12.10/Python-3.12.10.tar.xz
+- **소스**: https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tar.xz
 - **출처**: https://www.python.org/
 - **포함 방식**: PyInstaller가 Python 인터프리터와 표준 라이브러리를 인스톨러에 동적 포함
 

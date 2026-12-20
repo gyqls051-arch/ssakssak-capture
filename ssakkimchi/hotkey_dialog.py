@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from . import ui
 from .actions import action_labels, default_hotkeys
-from .hotkeys import HotkeyTester, is_registrable, pynput_to_qt, qt_to_pynput
+from .hotkeys import HotkeyTester, combo_keyset, is_registrable, pynput_to_qt, qt_to_pynput
 from .tokens import COLORS, RADIUS
 
 
@@ -212,12 +212,13 @@ class HotkeyDialog(ui.Dialog):
 
     @staticmethod
     def _find_conflicts(bindings: Dict[str, str]) -> Dict[str, List[str]]:
-        seen: Dict[str, List[str]] = {}
+        seen: Dict[frozenset, List[Tuple[str, str]]] = {}
         for action, combo in bindings.items():
             if not combo:
                 continue
-            seen.setdefault(combo, []).append(action)
-        return {c: actions for c, actions in seen.items() if len(actions) > 1}
+            seen.setdefault(combo_keyset(combo), []).append((combo, action))
+        return {items[0][0]: [a for _, a in items]
+                for items in seen.values() if len(items) > 1}
 
     @staticmethod
     def _label_for(action: str) -> str:

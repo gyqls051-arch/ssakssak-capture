@@ -29,6 +29,16 @@ def test_workflow_forces_utf8_encoding():
     assert 'PYTHONIOENCODING: "utf-8"' in WORKFLOW
 
 
+def test_release_python_has_the_security_fix_and_license_matches():
+    match = re.search(r"python-version:\s*'(\d+\.\d+\.\d+)'", WORKFLOW)
+    assert match is not None
+    version = tuple(int(part) for part in match.group(1).split("."))
+    assert version >= (3, 12, 16)  # CVE-2026-115557 수정 포함
+    licenses = (ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
+    assert f"CPython {match.group(1)}" in licenses
+    assert f"python/{match.group(1)}/Python-{match.group(1)}.tar.xz" in licenses
+
+
 def test_requirements_are_pinned():
     lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     for line in lines:

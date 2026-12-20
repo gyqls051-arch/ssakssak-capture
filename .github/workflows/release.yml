@@ -30,7 +30,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12.10'  # THIRD_PARTY_LICENSES.md 에 적은 버전과 같아야 한다
+          python-version: '3.12.16'  # THIRD_PARTY_LICENSES.md 에 적은 버전과 같아야 한다 (CVE-2026-115557 수정 포함)
 
       - name: Verify tag matches app + installer versions
         shell: pwsh

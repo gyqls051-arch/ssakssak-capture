@@ -56,6 +56,19 @@ def _parse_combo_to_keyset(combo: str) -> frozenset:
     return frozenset(keys)
 
 
+def combo_keyset(combo: str) -> frozenset:
+    """같은 키 조합인지 비교하는 기준. 순서와 별칭이 달라도 같은 키 집합이면 같다.
+    pynput은 Ctrl+Shift+1과 Shift+Ctrl+1을 같은 조합으로 읽는다."""
+    keys = set()
+    for p in split_combo(combo or ""):
+        low = p.lower()
+        if len(low) > 2 and low.startswith("<") and low.endswith(">"):
+            low = low[1:-1]
+        low = _QT_TO_PYNPUT_ALIAS.get(low, low)
+        keys.add(_KEY_ALIASES.get(low, low))
+    return frozenset(keys)
+
+
 class HotkeyTester(QObject):
     """단일 단축키 동작 검증. 5초 동안 raw key listener로 매칭.
 
@@ -238,16 +251,20 @@ class HotkeyManager(QObject):
             combo = (combo or "").strip()
             if combo:
                 cleaned[action] = combo
-        counts: Dict[str, int] = {}
+        counts: Dict[frozenset, int] = {}
+        first_combo: Dict[frozenset, str] = {}
         for combo in cleaned.values():
-            counts[combo] = counts.get(combo, 0) + 1
+            sig = combo_keyset(combo)
+            counts[sig] = counts.get(sig, 0) + 1
+            first_combo.setdefault(sig, combo)
         mapping, actions = {}, {}
         for action, combo in cleaned.items():
-            if counts[combo] > 1:
+            sig = combo_keyset(combo)
+            if counts[sig] > 1:
                 log.warning("duplicate hotkey %r for %s — skipped", combo, action)
                 self.rejected.append(action)
-                if combo not in self.duplicates:
-                    self.duplicates.append(combo)
+                if first_combo[sig] not in self.duplicates:
+                    self.duplicates.append(first_combo[sig])
                 continue
             if not is_registrable(combo):
                 log.warning("invalid hotkey %r for %s — skipped", combo, action)

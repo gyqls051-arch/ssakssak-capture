@@ -61,6 +61,14 @@ def test_missing_bundled_image_uses_builtin_text_card(monkeypatch, tmp_path):
     assert exit_ad.BANNER_BUTTON in [button.text() for button in dialog.findChildren(QPushButton)]
 
 
+def test_close_button_is_large_and_easy_to_find(qapp):
+    dialog = exit_ad.ExitAdDialog()
+    dialog.show()
+    close = next(b for b in dialog.findChildren(QPushButton) if b.text() == "닫기")
+    assert close.height() >= 48 and close.width() >= 112
+    dialog.close()
+
+
 @pytest.mark.parametrize("room", [(1920, 1040), (1280, 680), (683, 344), (640, 360)])
 def test_image_fits_small_screens_without_distortion(room):
     size = exit_ad._fit(QSize(720, 540), QSize(*room))

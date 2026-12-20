@@ -306,7 +306,8 @@ def test_unwritable_folder_is_reported(launch, monkeypatch, tmp_path):
     monkeypatch.setattr("ssakkimchi.capture_storage.captures_dir",
                         lambda: (_ for _ in ()).throw(OSError()))
     app._on_region_captured(image())
-    assert "파일 저장 실패" in app._preview._meta.text()
+    assert "파일로 저장하지 못했습니다" in app._preview._title.text()
+    assert "저장 폴더와 남은 용량" in app._preview._meta.text()
 
 
 # --- 종료 배너 ---
