@@ -1,3 +1,4 @@
+import json
 import re
 
 from conftest import ROOT
@@ -30,13 +31,21 @@ def test_workflow_forces_utf8_encoding():
 
 
 def test_release_python_is_the_windows_available_version_and_license_matches():
-    match = re.search(r"python-version:\s*'(\d+\.\d+\.\d+)'", WORKFLOW)
-    assert match is not None
-    # 2026-12-20 versions-manifest.json에서 win32 x64가 있는 마지막 3.12 (docs/release.md).
-    assert match.group(1) == "3.12.10"
+    pin = json.loads((ROOT / "tools/release-python.json").read_text(encoding="utf-8"))
+    version = pin["version"]
+    assert version == "3.12.16"
+    assert pin["source"].startswith(
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/"
+    )
+    assert "x86_64-pc-windows-msvc-install_only_stripped.tar.gz" in pin["source"]
+    assert re.fullmatch("[0-9a-f]{64}", pin["sha256"])
+    assert WORKFLOW.index("Get-FileHash $archive") < WORKFLOW.index("tar.exe -xzf $archive")
+    assert "$version -cne $pin.version" in WORKFLOW
+    assert "$actualLicense.Hash -cne $bundledLicense.Hash" in WORKFLOW
     licenses = (ROOT / "THIRD_PARTY_LICENSES.md").read_text(encoding="utf-8")
-    assert f"CPython {match.group(1)}" in licenses
-    assert f"python/{match.group(1)}/Python-{match.group(1)}.tar.xz" in licenses
+    assert f"CPython {version}" in licenses
+    assert f"python/{version}/Python-{version}.tar.xz" in licenses
+    assert (ROOT / "licenses/PYTHON-RUNTIME-DISTRIBUTION.txt").stat().st_size > 1000
 
 
 def test_requirements_are_pinned_with_hashes():

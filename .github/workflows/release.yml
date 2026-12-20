@@ -33,11 +33,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          # Windows 러너에 설치본이 있는 3.12 최신판. 3.12.16은 Linux/RHEL만 제공되고
-          # CVE-2026-115557은 3.12.10에 남아 있다(docs/release.md).
-          python-version: '3.12.10'  # THIRD_PARTY_LICENSES.md 에 적은 버전과 같아야 한다
+      - name: Set up verified Windows Python
+        shell: pwsh
+        run: |
+          $pin = Get-Content tools/release-python.json -Raw | ConvertFrom-Json
+          $archive = Join-Path $env:RUNNER_TEMP 'ssak-capture-python.tar.gz'
+          $install = Join-Path $env:RUNNER_TEMP 'ssak-capture-python'
+          Invoke-WebRequest -Uri $pin.source -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pin.sha256) {
+            throw 'Python runtime SHA-256 mismatch'
+          }
+          New-Item -ItemType Directory -Path $install | Out-Null
+          tar.exe -xzf $archive -C $install
+          if ($LASTEXITCODE -ne 0) { throw 'Python runtime extraction failed' }
+          $pythonDir = Join-Path $install 'python'
+          $python = Join-Path $pythonDir 'python.exe'
+          $version = & $python -c 'import platform, ssl; print(platform.python_version())'
+          if ($LASTEXITCODE -ne 0 -or $version -cne $pin.version) { throw 'Unexpected Python runtime version' }
+          $actualLicense = Get-FileHash (Join-Path $pythonDir 'LICENSE.txt') -Algorithm SHA256
+          $bundledLicense = Get-FileHash 'licenses/PYTHON-RUNTIME-DISTRIBUTION.txt' -Algorithm SHA256
+          if ($actualLicense.Hash -cne $bundledLicense.Hash) { throw 'Python runtime license mismatch' }
+          $pythonDir | Out-File $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Verify tag matches app + installer versions
         shell: pwsh
@@ -66,7 +82,7 @@ jobs:
           "signed=$signed" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install dependencies
-        run: pip install --require-hashes -r requirements.txt
+        run: python -m pip install --require-hashes -r requirements.txt
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
