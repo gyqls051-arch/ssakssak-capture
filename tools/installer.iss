@@ -108,8 +108,12 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 // 이 앱은 현재 사용자용으로만 설치한다(공용 설치 규칙은 이미 설치된 앱을 현재 사용자 기록에서만 찾는다).
 // 옛 판을 "모든 사용자용"으로 설치한 PC 에서는 새 Setup 이 그 설치를 못 찾아 두 벌이 되거나 막히므로, 먼저 제거하라고 알리고 멈춘다.
 procedure InitializeWizard();
+var
+  Key: String;
 begin
-  if RegKeyExists(HKLM32, UninstallRegistryKey) or RegKeyExists(HKLM64, UninstallRegistryKey) then
+  // 공용 UninstallRegistryKey 함수는 이 파일 뒤(installer_common.iss)에 있어 여기서 부를 수 없다. 같은 이름 규칙을 그대로 쓴다.
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' + ExpandConstant('{#MyAppId}_is1');
+  if RegKeyExists(HKLM32, Key) or RegKeyExists(HKLM64, Key) then
   begin
     SuppressibleMsgBox('싹싹캡처가 이미 "모든 사용자용"으로 설치되어 있어요.' + #13#10 + #13#10 +
       '새 판은 현재 사용자용으로만 설치돼요. Windows 설정 > 앱에서 싹싹캡처를 먼저 제거한 뒤 이 설치 파일을 다시 실행해 주세요.' + #13#10 +
