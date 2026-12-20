@@ -689,12 +689,17 @@ class SsakKimchiApp:
         ov.begin(freeze=mode in ("region", "ocr"))
 
     def _selection_would_be_filmed(self, every_screen: bool = False) -> bool:
-        """고르는 화면을 녹화에서 뺄 수 없는 Windows(10 2004 미만)면, 녹화 중인 모니터에서는 열지 않는다."""
+        """고르는 화면을 녹화에서 뺄 수 없는 Windows(10 2004 미만)면, 녹화 중인 화면에서는 열지 않는다."""
         if not self._recorder.is_active() or self._recorder.is_saving():
             return False
-        region, screen = self._record_region_rect, active_screen_info()[1]
-        if not every_screen and region is not None and not screen.intersects(region):
-            return False
+        region = self._record_region_rect
+        if not every_screen and region is not None:
+            screens = list(QGuiApplication.screens())
+            if not screens:
+                screen = active_screen_info()[1]
+                screens = [screen] if screen is not None else []
+            if not any(screen.geometry().intersects(region) for screen in screens):
+                return False
         if exclude_from_capture(self._shared_region_overlay):
             return False
         Toast.show_text("고르는 화면이 녹화에 찍히므로 열지 않았습니다 · 녹화를 멈춘 뒤 다시 해 주세요",

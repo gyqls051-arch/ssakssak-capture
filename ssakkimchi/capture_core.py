@@ -9,8 +9,8 @@ import mss
 def active_screen_info() -> Tuple[Optional[QScreen], QRect, float]:
     """마우스 커서가 있는 모니터의 (screen, 논리 geometry, dpr).
 
-    오버레이는 이 화면 1개만 덮는다 — 가상 데스크톱 전체를 덮으면
-    Qt6가 mouse event를 못 받는 이슈가 있음 (듀얼모니터 실측, CLAUDE.md)."""
+    색 추출·거리 측정처럼 한 화면만 덮는 도구가 쓴다. 영역 선택은 가상 데스크톱 전체를
+    한 창으로 덮으면 Qt6가 mouse event를 못 받아 모니터마다 창을 따로 띄운다(region_capture)."""
     cursor = QCursor.pos()
     screen = QGuiApplication.screenAt(cursor) or QGuiApplication.primaryScreen()
     if screen is None:

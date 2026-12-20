@@ -1,12 +1,14 @@
-from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
+    QGuiApplication,
     QImage,
     QPainter,
     QPen,
     QPixmap,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from . import ui
 from .capture_exclude import exclude_from_capture
@@ -18,22 +20,19 @@ from .tokens import COLORS
 DIM_COLOR = QColor(25, 24, 30, 110)
 
 
-class RegionCaptureOverlay(QWidget):
-    """드래그 영역 선택 오버레이 (커서가 있는 모니터 1개만 덮음).
+class _ScreenSurface(QWidget):
+    """한 모니터를 덮는 선택 화면 한 장.
 
-    freeze 모드(부분 캡처/OCR): begin() 시점에 화면을 얼려 배경으로 깔고,
+    freeze 모드(부분 캡처/OCR): begin() 시점에 그 모니터 화면을 얼려 배경으로 깔고,
     확정 시 얼린 이미지에서 크롭한다 → hide/컴포지터 타이밍 레이스 없음,
     드래그 중 화면이 변해도 '열었을 때 본 그대로' 캡처됨.
     live 모드(녹화/GIF/스크롤 영역 선택): rect만 emit하므로 얼리지 않고
     반투명 딤 + 구멍 방식으로 라이브 화면을 보여준다.
     """
 
-    captured = Signal(QImage)
-    region_selected = Signal(QRect, object)  # (논리 좌표 영역, 그 영역이 있는 QScreen)
-    cancelled = Signal()
-
-    def __init__(self) -> None:
+    def __init__(self, controller: "RegionCaptureOverlay | None" = None) -> None:
         super().__init__()
+        self._controller = controller
         self.setWindowFlags(
             Qt.FramelessWindowHint
             | Qt.WindowStaysOnTopHint
@@ -53,13 +52,22 @@ class RegionCaptureOverlay(QWidget):
         self._cursor_pos = QPoint(0, 0)
         self._frozen: QImage | None = None
         self._frozen_pm = QPixmap()
+        self._keyboard_grabbed = False
         exclude_from_capture(self)  # 녹화 중에 영역을 골라도 영상에 찍히지 않게
 
-    def begin(self, freeze: bool = True) -> None:
+    def configure(self, screen) -> None:
+        self._screen = screen
+        if screen is not None:
+            self._virtual_geom = QRect(screen.geometry())
+            self._dpr = float(screen.devicePixelRatio() or 1.0)
+        else:
+            self._virtual_geom = QRect()
+            self._dpr = 1.0
+        self.setGeometry(self._virtual_geom)
+
+    def begin_surface(self, freeze: bool = True) -> None:
         self._start = None
         self._end = None
-        self._screen, self._virtual_geom, self._dpr = active_screen_info()
-        self.setGeometry(self._virtual_geom)
         self._frozen = None
         self._frozen_pm = QPixmap()
         if freeze and self._screen is not None:
@@ -74,72 +82,81 @@ class RegionCaptureOverlay(QWidget):
             )
             # grab 실패 시 라이브 모드로 자연 폴백 (기존 동작)
             if img is not None and not img.isNull():
-                self._frozen = img
+                # 화면마다 QImage와 QPixmap을 둘 다 들고 있지 않는다. 고른 화면만 확정 때 QImage로 바꾼다.
                 pm = QPixmap.fromImage(img)
                 pm.setDevicePixelRatio(self._dpr)
                 self._frozen_pm = pm
         self.show()
         self.raise_()
-        self.activateWindow()
-        self.setFocus(Qt.OtherFocusReason)
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self.grabKeyboard()
-        self.grabMouse()
+    def end_session(self) -> None:
+        self._release_keyboard()
+        self.hide()
+
+    def _grab_keyboard(self) -> None:
+        if not self._keyboard_grabbed:
+            self.grabKeyboard()
+            self._keyboard_grabbed = True
+
+    def _release_keyboard(self) -> None:
+        if self._keyboard_grabbed:
+            self.releaseKeyboard()
+            self._keyboard_grabbed = False
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
-        self.releaseKeyboard()
-        self.releaseMouse()
-        # 얼린 프레임(1080p 기준 ~8MB)은 표시 중에만 유지
+        self._release_keyboard()
+        # 얼린 프레임은 표시 중에만 유지
         self._frozen = None
         self._frozen_pm = QPixmap()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key_Escape:
-            self.hide()
-            self.cancelled.emit()
+            self._controller._cancel()
         else:
             super().keyPressEvent(event)
 
+    def _clamp(self, pos: QPoint) -> QPoint:
+        rect = self.rect()
+        return QPoint(
+            max(rect.left(), min(pos.x(), rect.right())),
+            max(rect.top(), min(pos.y(), rect.bottom())),
+        )
+
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
-            self._start = event.position().toPoint()
+            self._controller._activate(self)
+            self._start = self._clamp(event.position().toPoint())
             self._end = self._start
             self.update()
         elif event.button() == Qt.RightButton:
-            self.hide()
-            self.cancelled.emit()
+            self._controller._cancel()
 
     def mouseMoveEvent(self, event) -> None:
         self._cursor_pos = event.position().toPoint()
         if self._start is not None:
-            self._end = self._cursor_pos
+            self._end = self._clamp(self._cursor_pos)
         self.update()
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() != Qt.LeftButton or self._start is None:
             return
-        self._end = event.position().toPoint()
+        self._end = self._clamp(event.position().toPoint())
         rect = self._selection_rect()
-        frozen = self._frozen  # hide()가 프레임을 비우기 전에 잡아둔다
-        self.hide()
+        frozen = self._frozen_image()  # hide()가 프레임을 비우기 전에 잡아둔다
         if rect.width() >= 2 and rect.height() >= 2:
-            global_rect = QRect(
-                self._virtual_geom.x() + rect.x(),
-                self._virtual_geom.y() + rect.y(),
-                rect.width(),
-                rect.height(),
-            )
-            self.region_selected.emit(global_rect, self._screen)
-            if frozen is not None:
-                image = self._crop_frozen(frozen, rect)
-            else:
-                image = self._grab(rect)
-            self.captured.emit(image)
+            self._controller._finish(self, rect, frozen)
         else:
-            self.cancelled.emit()
+            self._controller._cancel()
+
+    def _frozen_image(self) -> QImage | None:
+        if self._frozen is not None:
+            return self._frozen
+        if self._frozen_pm.isNull():
+            return None
+        image = self._frozen_pm.toImage()
+        image.setDevicePixelRatio(1.0)
+        return image
 
     def _selection_rect(self) -> QRect:
         if self._start is None or self._end is None:
@@ -242,3 +259,108 @@ class RegionCaptureOverlay(QWidget):
             "height": max(1, int(round(qrect.height() * dpr))),
         }
         return grab_qimage(region) or QImage()
+
+
+class RegionCaptureOverlay(_ScreenSurface):
+    """모든 모니터를 덮는 드래그 영역 선택 오버레이.
+
+    모니터마다 별도 창(_ScreenSurface)을 띄워 각 화면에서 마우스 이벤트를 받는다
+    (가상 데스크톱을 한 창으로 덮으면 Qt6가 듀얼모니터에서 mouse event를 못 받음).
+    선택은 끌기를 시작한 모니터 안에서만 이뤄지고, 끝내거나 취소하면 모든 창이 함께 닫힌다."""
+
+    captured = Signal(QImage)
+    region_selected = Signal(QRect, object)  # (논리 좌표 영역, 그 영역이 있는 QScreen)
+    cancelled = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._controller = self
+        self._extra_surfaces: list[_ScreenSurface] = []
+        self._filter_installed = False
+
+    def surfaces(self) -> list[_ScreenSurface]:
+        """지금 이 선택 화면을 이루는 모니터별 창 목록."""
+        return [self, *self._extra_surfaces]
+
+    def begin(self, freeze: bool = True) -> None:
+        screens = [s for s in QGuiApplication.screens() if s is not None]
+        if screens:
+            active = QGuiApplication.screenAt(QCursor.pos())
+            if active not in screens:
+                primary = QGuiApplication.primaryScreen()
+                active = primary if primary in screens else screens[0]
+            self.configure(active)
+            others = [s for s in screens if s is not active]
+            while len(self._extra_surfaces) > len(others):
+                extra = self._extra_surfaces.pop()
+                extra.end_session()
+                extra.deleteLater()
+            while len(self._extra_surfaces) < len(others):
+                self._extra_surfaces.append(_ScreenSurface(self))
+            for surface, screen in zip(self._extra_surfaces, others):
+                surface.configure(screen)
+        else:
+            screen, geom, dpr = active_screen_info()
+            self.configure(screen)
+            if screen is None:
+                self._virtual_geom, self._dpr = geom, dpr
+                self.setGeometry(geom)
+            for extra in self._extra_surfaces:
+                extra.end_session()
+                extra.deleteLater()
+            self._extra_surfaces.clear()
+        self._install_filter()
+        for surface in self.surfaces():
+            surface.begin_surface(freeze)
+        self._activate(self)
+
+    def _install_filter(self) -> None:
+        app = QApplication.instance()
+        if app is not None and not self._filter_installed:
+            app.installEventFilter(self)
+            self._filter_installed = True
+
+    def _remove_filter(self) -> None:
+        app = QApplication.instance()
+        if app is not None and self._filter_installed:
+            app.removeEventFilter(self)
+            self._filter_installed = False
+
+    def eventFilter(self, watched, event) -> bool:
+        if (self._filter_installed and event.type() == QEvent.KeyPress
+                and event.key() == Qt.Key_Escape and any(s.isVisible() for s in self.surfaces())):
+            self._cancel()
+            return True
+        return super().eventFilter(watched, event)
+
+    def _activate(self, surface: _ScreenSurface) -> None:
+        if not surface.isVisible():
+            return
+        for other in self.surfaces():
+            if other is not surface:
+                other._release_keyboard()
+        surface.raise_()
+        surface.activateWindow()
+        surface.setFocus(Qt.OtherFocusReason)
+        surface._grab_keyboard()
+
+    def _hide_all(self) -> None:
+        self._remove_filter()
+        for surface in self.surfaces():
+            surface.end_session()
+
+    def _cancel(self) -> None:
+        self._hide_all()
+        self.cancelled.emit()
+
+    def _finish(self, source: _ScreenSurface, rect: QRect, frozen: QImage | None) -> None:
+        global_rect = QRect(
+            source._virtual_geom.x() + rect.x(),
+            source._virtual_geom.y() + rect.y(),
+            rect.width(),
+            rect.height(),
+        )
+        self._hide_all()
+        self.region_selected.emit(global_rect, source._screen)
+        image = source._crop_frozen(frozen, rect) if frozen is not None else source._grab(rect)
+        self.captured.emit(image)

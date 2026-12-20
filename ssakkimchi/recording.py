@@ -573,7 +573,7 @@ class _GifConvertWorker(QThread):
         expected = _mp4_seconds(self._src)
         if expected:
             self._limit_s = 60 + 10 * expected  # 실측은 길이의 0.2배 안쪽
-        scale = f"fps={GIF_FPS},scale={GIF_SCALE_WIDTH}:-1:flags=lanczos"
+        scale = f"fps={GIF_FPS},scale='min({GIF_SCALE_WIDTH},iw)':-1:flags=lanczos"
         rc, _ = self._run_ffmpeg([
             "-i", str(self._src), "-vf", f"{scale},palettegen=stats_mode=full", str(self._palette),
         ])

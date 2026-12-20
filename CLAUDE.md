@@ -55,7 +55,8 @@ package.bat
 ## 비-자명한 결정 사항 (실수 방지)
 - **Windows 전용으로 확정 (2026-07-09, 사용자 결정).** macOS 포팅 안 함 — 코어가 winreg/Win32/DWM/gdigrab 의존이라 맥에선 임포트조차 실패하고, 맥엔 Shottr 등 기존 강자가 있어 배포 가치도 없음. 맥이 필요해지면 이 repo와 무관하게 Swift/ScreenCaptureKit 네이티브 앱을 새로 만들기로 함. **이 repo에서 크로스플랫폼 추상화 작업 금지.**
 - **자매 제품 OFFCUT STUDIO + `https://www.offcut.dev/`(종료 배너 링크)은 리브랜딩 대상 아님.** 종료 광고는 별개 브랜드인 OFFCUT STUDIO를 홍보하므로 그대로 둠. 캡처 앱 본체만 싹싹김치.
-- **부분캡처 overlay는 마우스 있는 화면 1개만 덮음.** 가상 데스크톱 전체 덮으면 Qt6가 mouse event 못 받음 (BenQ 듀얼모니터 환경에서 실측).
+- **영역 선택 overlay는 모니터마다 창을 따로 띄움.** 가상 데스크톱 전체를 한 창으로 덮으면 Qt6가 mouse event 못 받음(BenQ 듀얼모니터 실측). `RegionCaptureOverlay`가 모니터별 `_ScreenSurface`를 관리하고, 선택은 끌기를 시작한 모니터 안에서만(좌표 clamp), 끝/취소는 모든 창을 함께 닫는다. 색 추출·거리 측정은 기존처럼 `active_screen_info()`로 커서 화면 1개만 덮는다.
+- **GIF 변환은 `scale='min(720,iw)':-1`.** 작은 영역은 원본 크기를 유지하고 720보다 넓을 때만 줄인다(예전엔 330×130을 720×284로 확대).
 - **`Signal(Path, ...)`은 안 됨 → `Signal(object, ...)` 써야 함.** Qt는 Path 타입 모름.
 - **`recording.stop()`은 데몬 스레드에서 `proc.wait()` 호출.** 동기 호출하면 UI 326ms 블록 (0.5ms로 600× 개선).
 - **모든 ffmpeg Popen은 반드시 `win_job.assign_pid()` 호출.** 안 하면 부모 강제종료 시 좀비 ffmpeg 남음.
@@ -152,6 +153,7 @@ package.bat
 - **20차** (2026-12-20): **설치 바로가기 보존 + v1.0.9 최종 로컬 검증 (미푸시, 로컬 커밋 `213fd75`)** — Inno `[InstallDelete]`의 바탕화면 링크 정리를 `desktopicon` 작업 선택 때만 적용하고, 같은 이름이라도 우리가 만든 링크가 아니면 덮지 않게 `[Icons]`에 `IsOurShortcutOrMissing` 검사 추가. 전체 pytest 598 passed/19 skipped, Python 3.12.10 해시 고정 venv 빌드, 빌드 exe 숨김 스모크 2회, 시험 AppId 설치 행렬(신규/재설치/구형식 덮어쓰기/실행 중 덮어쓰기/제거 후 데이터 보존) 통과. 실행 중 덮어쓰기는 앱과 설치 프로그램을 같은 숨은 데스크톱에서 띄워 검증. 최종 증거: `C:/Temp/ssak-finish/capture/FINAL.md`.
 - **21차** (2026-12-20): **화면 마무리 3건 (미푸시, 로컬 커밋)** — 도크 세로·가로 끝에 접기와 구분선으로 나눈 X(끄기) 단추(툴팁 `싹싹캡처 끄기`, 기존 종료 경로·녹화 확인·종료 배너 그대로), 처음 안내를 제목 `이렇게 쓰면 돼요`·단축키 4개 키 모양·복사/저장 안내·저장 폴더 열기·`끌 때는 도크의 X`·`시작하기`로 축약(겹침 설명은 단축키 설정 창에 추가), 새 사용자 기본 저장 폴더를 Windows 사진 폴더 아래 `싹싹캡처`로(기존 사용자 폴더·파일 불변, 설정 화면 `사진 > 싹싹캡처`). 결과: `C:/Temp/ssak-finish/capture/POLISH.md`.
 - **22차** (2026-12-20): **검토-4 지적 3건 수정 (미푸시, 로컬 커밋)** — 기존 사용자 판단에 `recordings.json` 추가·`os.path.lexists`(끊긴 junction 포함, 오류 시 기존) 사용, 끊긴 예전 captures junction에서 `get_captures_dir`가 예외 없이 그 경로를 돌려주게 함. 사진 폴더는 `KF_FLAG_DONT_VERIFY`로만 읽고 바탕 화면·문서·다운로드 조회 제거, 표시는 resolve 없이 `relative_to`. Inno `[Icons]`의 미리 펼친 경로를 `IsOurShortcutPath`로 넘겨 `ExpandConstant` 한 번만 하게 함. 결과: `C:/Temp/ssak-finish/capture/POLISH.md` 끝.
+- **23차** (2026-12-20): **실제 화면 시험 지적 2건 수정 (미푸시, 로컬 커밋)** — 영역 선택을 모든 모니터 창으로(끌기 시작 모니터에서 캡처·모니터 안 clamp·어느 창에서든 Esc/우클릭 시 전체 닫힘·혼합 DPI/음수 좌표/세로), 녹화 중 `exclude_from_capture` 실패 시 어느 화면이든 녹화 영역과 겹치면 열지 않도록 강화. GIF는 720 초과일 때만 줄임. 결과: `C:/Temp/ssak-finish/capture/MULTI.md`.
 
 ---
 
