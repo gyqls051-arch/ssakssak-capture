@@ -6,3 +6,4 @@ installer_common.iss -text
 tools/publisher_sign.py -text
 LICENSE -text
 licenses/*.txt -text
+licenses/PYTHON-RUNTIME-DISTRIBUTION.txt -text
