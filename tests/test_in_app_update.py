@@ -88,8 +88,9 @@ def click(monkeypatch, attr):
     monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: getattr(self, attr))
 
 
-def test_public_build_has_no_key_so_the_notice_only_opens_the_release_page(app_ready, boxes):
-    assert pu.PUBLIC_KEY == "" and update_product.PUBLIC_KEY == ""
+def test_build_without_a_key_only_opens_the_release_page(app_ready, boxes, monkeypatch):
+    monkeypatch.setattr(pu, "PUBLIC_KEY", "")
+    monkeypatch.setattr(update_product, "PUBLIC_KEY", "")
     app_ready._on_update_result(dict(NEW_VERSION))
     box, = boxes
     assert box.download_button is None and box.update_button is None
@@ -297,7 +298,8 @@ def test_app_specific_values_live_only_in_update_product():
     assert pu.REPOSITORY == "gyqls051-arch/ssakssak-capture"
     assert pu.ASSET_NAME == "Setup_SsakKimchiCapture.exe"
     assert update_product.EXE_NAME == "싹싹김치 캡처.exe"
-    assert pu.PUBLIC_KEY == ""
+    assert re.fullmatch(r"[0-9a-f]{64}", update_product.PUBLIC_KEY)
+    assert pu.PUBLIC_KEY == update_product.PUBLIC_KEY
 
 
 def test_signature_check_module_is_not_loaded_when_the_app_starts():

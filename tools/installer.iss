@@ -3,7 +3,7 @@
 ; ※ 한글이 깨지지 않도록 이 파일은 UTF-8(BOM)으로 저장한다.
 
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.9"
+#define MyAppVersion "1.0.10"
 #endif
 ; 시험용 설치는 실제 앱과 겹치지 않도록 앱 ID·이름·설치 폴더·바로가기·잠금 이름을 모두 다르게 쓴다.
 ; 시험 앱은 SSAK_CAPTURE_INSTANCE_KEY 로 같은 잠금 이름을 쓴다.
