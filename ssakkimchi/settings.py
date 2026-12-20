@@ -12,8 +12,9 @@ def _requested_captures_dir() -> Path:
     if isinstance(raw, str) and raw:
         try:
             p = Path(raw).expanduser()
-            if is_safe_user_path(p):
-                return p
+            # 상대 경로는 실행 위치에 따라 다른 곳에 저장되므로 받지 않는다.
+            if p.is_absolute() and is_safe_user_path(p):
+                return p.resolve(strict=False)
         except (OSError, RuntimeError, ValueError):
             pass
     return default_captures_dir()
@@ -42,8 +43,8 @@ def set_captures_dir(path: Optional[Path]) -> bool:
         data.pop("captures_dir", None)
     else:
         p = Path(path).expanduser()
-        if not is_safe_user_path(p):
+        if not p.is_absolute() or not is_safe_user_path(p):
             return False
-        data["captures_dir"] = str(p)
+        data["captures_dir"] = str(p.resolve(strict=False))
     write_json(settings_path(), data)
     return True

@@ -66,11 +66,9 @@ class DistanceOverlay(QWidget):
                 self.update()
             else:
                 end = event.position().toPoint()
-                dx = end.x() - self._start.x()
-                dy = end.y() - self._start.y()
-                dist = math.sqrt(dx * dx + dy * dy)
+                dx, dy, dist = self._physical_delta(self._start, end)
                 self.hide()
-                self.measured.emit(int(dx), int(dy), dist)
+                self.measured.emit(dx, dy, dist)
         elif event.button() == Qt.RightButton:
             self.hide()
             self.cancelled.emit()
@@ -85,14 +83,12 @@ class DistanceOverlay(QWidget):
         p.fillRect(self.rect(), QColor(0, 0, 0, 70))
 
         if self._start is None:
-            self._draw_hint(p, "두 점을 클릭해 거리를 재세요 · Esc 취소")
+            self._draw_hint(p, "두 점을 클릭해 거리를 재세요 · Esc·우클릭 취소")
             return
 
         start = self._start
         end = self._cursor
-        dx = end.x() - start.x()
-        dy = end.y() - start.y()
-        dist = math.sqrt(dx * dx + dy * dy)
+        dx, dy, dist = self._physical_delta(start, end)
 
         # 밝은 화면과 어두운 화면 모두에서 보이게 잉크색 위에 민트색을 겹친다.
         p.setPen(QPen(QColor(COLORS["ink"]), 5))
@@ -104,6 +100,12 @@ class DistanceOverlay(QWidget):
         self._draw_marker(p, end)
 
         self._draw_distance_label(p, end, abs(dx), abs(dy), dist)
+
+    def _physical_delta(self, start: QPoint, end: QPoint) -> tuple:
+        """화면의 물리 픽셀 기준 거리. 저장되는 캡처 그림의 픽셀과 같은 단위."""
+        dx = int(round((end.x() - start.x()) * self._dpr))
+        dy = int(round((end.y() - start.y()) * self._dpr))
+        return dx, dy, math.hypot(dx, dy)
 
     def _draw_marker(self, p: QPainter, pt: QPoint) -> None:
         p.setBrush(QColor(COLORS["mint"]))

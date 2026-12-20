@@ -108,6 +108,9 @@ class RegionCaptureOverlay(QWidget):
             self._start = event.position().toPoint()
             self._end = self._start
             self.update()
+        elif event.button() == Qt.RightButton:
+            self.hide()
+            self.cancelled.emit()
 
     def mouseMoveEvent(self, event) -> None:
         self._cursor_pos = event.position().toPoint()
@@ -193,14 +196,17 @@ class RegionCaptureOverlay(QWidget):
                 painter.fillRect(r, DIM_COLOR)
 
     def _draw_hint(self, painter: QPainter) -> None:
-        ui.paint_capsule(painter, "드래그해서 영역을 고르세요 · Esc 취소",
+        ui.paint_capsule(painter, "이 모니터에서 드래그해 영역 선택 · Esc·우클릭 취소",
                          QPoint(self.width() // 2, self.height() - 78), self.rect())
 
     def _draw_size_badge(self, painter: QPainter, rect: QRect) -> None:
         y = rect.y() - 26
         if y < 22:  # 위쪽에 자리가 없으면 선택 영역 안에 둔다
             y = rect.y() + 26
-        ui.paint_capsule(painter, f"{rect.width()} × {rect.height()}",
+        # 저장되는 그림의 픽셀 수(물리 픽셀). 배율이 100%가 아니어도 실제 결과와 같게 보인다.
+        w = max(1, int(round(rect.width() * self._dpr)))
+        h = max(1, int(round(rect.height() * self._dpr)))
+        ui.paint_capsule(painter, f"{w} × {h}",
                          QPoint(rect.x() + 48, y), self.rect(), px=13)
 
     def _crop_frozen(self, frozen: QImage, local_rect: QRect) -> QImage:

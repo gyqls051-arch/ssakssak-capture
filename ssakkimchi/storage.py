@@ -23,6 +23,7 @@ def default_data() -> Dict[str, Any]:
         "palette": [],
         "settings": {
             "hotkeys": default_hotkeys(),
+            "guide_seen": False,
         },
     }
 
@@ -83,6 +84,8 @@ def load_data() -> Dict[str, Any]:
             merged["settings"]["dock"] = dock
         if "prtsc_original" in settings_in:
             merged["settings"]["prtsc_original"] = _read_prtsc_record(settings_in["prtsc_original"])
+        if settings_in.get("guide_seen") is True:
+            merged["settings"]["guide_seen"] = True
     return merged
 
 

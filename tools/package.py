@@ -55,8 +55,11 @@ README_TEMPLATE = """싹싹캡처 - 사용 안내
    "추가 정보" → "실행" 을 누르면 됩니다 (코드 서명이 안 된 일반 앱은 누구나 이 단계가 있어요).
 
 [사용법]
-- 화면 가장자리에 도크가 떠요. 아이콘 클릭으로 캡처.
+- 화면 가장자리에 도크가 떠요. 아이콘 클릭으로 캡처. 처음 켤 때 사용 안내가 한 번 뜹니다.
+- 캡처한 그림은 클립보드에 복사되고 저장 폴더에 PNG로 저장됩니다. 미리보기의 [저장 폴더 열기]로 위치를 볼 수 있어요.
+- 부분 캡처는 마우스가 있는 모니터 한 화면 안에서 드래그합니다. Esc 또는 우클릭으로 취소합니다.
 - 도크 우클릭 → 설정 / 단축키 설정 / 저장 경로 변경 / 정보 / 종료.
+- 도크를 닫아도 트레이 아이콘에 남습니다. 완전히 끄려면 도크 우클릭 → "싹싹캡처 종료" 또는 트레이 우클릭 → "싹싹캡처 종료".
 - 도크의 카메라 아이콘이나 빈 곳을 끌면 옮길 수 있어요.
 
 [기본 단축키] (왼손 한 손으로 OK)
@@ -211,10 +214,11 @@ def zip_bundle() -> None:
 def sign_artifact(artifact: Path) -> None:
     sys.path.insert(0, str(ROOT))
     from ssakkimchi.ssak_installer import system_powershell
+    from ssakkimchi.tokens import APP_PRODUCT_NAME
     from ssakkimchi.version import VERSION
     subprocess.run([system_powershell(), "-NoProfile", "-NonInteractive", "-File",
                     str(ROOT / "tools" / "sign_release.ps1"), "-Artifact",
-                    str(artifact.relative_to(ROOT)), "-Product", "SsakSsak Capture",
+                    str(artifact.relative_to(ROOT)), "-Product", APP_PRODUCT_NAME,
                     "-Version", VERSION], cwd=str(ROOT), check=True)
 
 

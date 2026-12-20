@@ -71,6 +71,8 @@ def launch(home, monkeypatch, qapp):
         app._preview.hide()
         app._panel.hide()
         app._color_overlay.hide()
+        if app._guide_dialog is not None:
+            app._guide_dialog.close()
 
 
 def image():

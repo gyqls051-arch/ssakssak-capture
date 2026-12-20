@@ -10,6 +10,7 @@ from PySide6.QtCore import (
     QTimer,
 )
 from PySide6.QtGui import (
+    QCursor,
     QGuiApplication,
     QImage,
     QMouseEvent,
@@ -96,7 +97,7 @@ class CapturePreview(QWidget):
         self._file_path = file_path
         self._title.setText(label if file_path is not None else "파일로 저장하지 못했습니다")
 
-        screen = QGuiApplication.primaryScreen()
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         room = screen.availableGeometry().size() if screen is not None else QSize(1920, 1040)
         # 작은 화면에서는 그림이 일하는 자리를 덮지 않게 함께 줄어든다.
         width = min(CARD_WIDTH, max(300, room.width() // 3))
@@ -107,7 +108,7 @@ class CapturePreview(QWidget):
             text = file_path.name
             if saved_elsewhere:
                 text = f"지정한 폴더를 쓸 수 없어 기본 폴더에 저장됨\n{file_path.parent}\n{text}"
-            self._meta.setText(text)
+            self._meta.setText(f"{text}\n클립보드에도 복사됨")
             self._open_btn.show()
         else:
             self._meta.setText("파일 저장 실패\n저장 폴더와 남은 용량을 확인해 주세요\n클립보드에는 복사됨")
@@ -115,7 +116,7 @@ class CapturePreview(QWidget):
 
         self.layout().activate()
         self.setFixedHeight(self.layout().totalHeightForWidth(width))
-        self._place_bottom_right()
+        self._place_bottom_right(screen)
 
         if not self.isVisible():
             self.setWindowOpacity(0.0)
@@ -149,8 +150,9 @@ class CapturePreview(QWidget):
         self._image_label.setPixmap(rounded)
         self._image_label.setFixedSize(room.width(), max(64, round(pix.height() / ratio)))
 
-    def _place_bottom_right(self) -> None:
-        screen = QGuiApplication.primaryScreen()
+    def _place_bottom_right(self, screen=None) -> None:
+        # 캡처한 모니터(커서가 있는 화면)에 띄운다. 보조 모니터에서 캡처해도 결과를 바로 본다.
+        screen = screen or QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         if screen is None:
             return
         avail = screen.availableGeometry()

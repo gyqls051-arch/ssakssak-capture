@@ -220,21 +220,34 @@ class HotkeyManager(QObject):
         super().__init__()
         self._listener: Optional[object] = None
         self.rejected: list = []  # 마지막 start()에서 등록하지 못한 동작
+        self.duplicates: list = []  # 그중 같은 조합을 여러 동작에 쓴 조합
         self.registered: Dict[str, str] = {}  # 지금 작동하는 동작 → 조합
 
     def start(self, bindings: Dict[str, str]) -> bool:
         """전역 핫키 등록. 하나라도 등록되면 True.
 
         잘못된 조합 문자열 1개 때문에 전체가 죽지 않도록, 조합별로
-        검증해서 나쁜 것만 건너뛴다. 건너뛴 동작은 rejected에 남긴다."""
-        self.rejected, self.registered = [], {}
+        검증해서 나쁜 것만 건너뛴다. 건너뛴 동작은 rejected에 남긴다.
+        같은 조합을 여러 동작에 쓴 경우는 어느 동작도 등록하지 않는다(조용히 덮어쓰지 않는다)."""
+        self.rejected, self.registered, self.duplicates = [], {}, []
         if _pkb is None:
             log.error("pynput unavailable — global hotkeys disabled")
             return False
-        mapping, actions = {}, {}
+        cleaned: Dict[str, str] = {}
         for action, combo in bindings.items():
             combo = (combo or "").strip()
-            if not combo:
+            if combo:
+                cleaned[action] = combo
+        counts: Dict[str, int] = {}
+        for combo in cleaned.values():
+            counts[combo] = counts.get(combo, 0) + 1
+        mapping, actions = {}, {}
+        for action, combo in cleaned.items():
+            if counts[combo] > 1:
+                log.warning("duplicate hotkey %r for %s — skipped", combo, action)
+                self.rejected.append(action)
+                if combo not in self.duplicates:
+                    self.duplicates.append(combo)
                 continue
             if not is_registrable(combo):
                 log.warning("invalid hotkey %r for %s — skipped", combo, action)

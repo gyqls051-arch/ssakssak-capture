@@ -28,15 +28,6 @@ def virtual_desktop_geometry() -> QRect:
     return rect
 
 
-def region_dict(rect: QRect, dpr: float = 1.0) -> dict:
-    return {
-        "left": int(round(rect.x() * dpr)),
-        "top": int(round(rect.y() * dpr)),
-        "width": int(round(rect.width() * dpr)),
-        "height": int(round(rect.height() * dpr)),
-    }
-
-
 def grab_qimage(region: dict, sct: Optional[object] = None) -> Optional[QImage]:
     own = sct is None
     if own:
@@ -59,7 +50,3 @@ def grab_qimage(region: dict, sct: Optional[object] = None) -> Optional[QImage]:
                 sct.close()
             except Exception:
                 pass
-
-
-def grab_rect(rect: QRect, dpr: float = 1.0) -> Optional[QImage]:
-    return grab_qimage(region_dict(rect, dpr))
