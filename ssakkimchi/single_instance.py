@@ -117,8 +117,10 @@ class InstanceServer(QObject):
                 log.warning("instance mutex create failed (err=%s)", err)
         QLocalServer.removeServer(INSTANCE_KEY)
         self._server = QLocalServer(self)
-        self._server.listen(INSTANCE_KEY)
+        # listen() 와 connect() 사이에 다른 실행이 붙으면 newConnection 신호를 놓칠 수 있다.
+        # 신호를 먼저 연결한 뒤 listen 한다.
         self._server.newConnection.connect(self._on_new_connection)
+        self._server.listen(INSTANCE_KEY)
 
     def close(self) -> None:
         if self._mutex_handle is not None and _kernel32 is not None:
@@ -129,10 +131,16 @@ class InstanceServer(QObject):
         conn: Optional[QLocalSocket] = self._server.nextPendingConnection()
         if conn is None:
             return
-        if conn.waitForReadyRead(HANDSHAKE_TIMEOUT_MS):
-            try:
-                data = bytes(conn.readAll()).decode("utf-8", errors="ignore")
-            except Exception:
-                data = ""
-            self._on_message(data)
+        # 연결이 이미 도착해 데이터가 버퍼에 있어도 waitForReadyRead 가 곧바로 False 를 돌려줄 수 있다.
+        # bytesAvailable 을 함께 보고, 연결 자체가 왔으면 데이터 유무와 상관없이 앞으로 부른다.
+        deadline = time.monotonic() + HANDSHAKE_TIMEOUT_MS / 1000.0
+        while conn.bytesAvailable() == 0 and time.monotonic() < deadline:
+            remaining_ms = max(1, int((deadline - time.monotonic()) * 1000))
+            if not conn.waitForReadyRead(remaining_ms):
+                break
+        try:
+            data = bytes(conn.readAll()).decode("utf-8", errors="ignore")
+        except Exception:
+            data = ""
+        self._on_message(data)
         conn.disconnectFromServer()
