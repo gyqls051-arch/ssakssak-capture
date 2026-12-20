@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from .tokens import APP_NAME
 
-VERSION = "1.0.9"
-BUILD_DATE = "2026-12-17"
+VERSION = "1.0.10"
+BUILD_DATE = "2026-12-21"
 
 
 def version_string() -> str:
