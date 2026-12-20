@@ -49,7 +49,11 @@ def test_existing_all_users_install_is_told_to_remove_it_first():
     code = INSTALLER[INSTALLER.index("[Code]"):]
     assert "InitializeWizard" in code
     # 32비트·64비트 두 보기 모두에서 이 앱의 제거 정보를 찾는다
-    assert "RegKeyExists(HKLM32, UninstallRegistryKey)" in code and "RegKeyExists(HKLM64, UninstallRegistryKey)" in code
+    assert "RegKeyExists(HKLM32, Key)" in code and "RegKeyExists(HKLM64, Key)" in code
+    assert "{#MyAppId}_is1" in code
+    # Pascal Script 는 뒤에 나오는 함수를 부를 수 없다. 공용 파일의 함수는 이 파일 다음에 포함되므로 여기서 쓰면 컴파일이 깨진다(실제로 깨졌었다)
+    body = code.split("procedure InitializeWizard")[1].split("\nfunction ")[0]
+    assert "RegKeyExists(HKLM32, UninstallRegistryKey)" not in body
     assert "모든 사용자용" in code and "제거" in code
     assert "Abort" in code
 
