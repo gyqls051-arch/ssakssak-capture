@@ -22,7 +22,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_versions
 from ffmpeg_guard import ensure_ffmpeg, verify_ffmpeg
-from make_keep_list import make_keep_list
+from make_keep_list import make_keep_list, make_package_manifest
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -180,6 +180,7 @@ def _find_iscc() -> Optional[Path]:
 def build_installer() -> Optional[Path]:
     """Inno Setup으로 단일 파일 인스톨러 빌드. 없으면 안내만 하고 skip."""
     verify_ffmpeg(BUNDLED_FFMPEG)
+    make_package_manifest(APP_FOLDER)
     iscc = _find_iscc()
     if iscc is None:
         log("Inno Setup 없음 — 인스톨러 skip.")
@@ -212,6 +213,7 @@ def build_installer() -> Optional[Path]:
 def zip_bundle() -> None:
     # --bundle-only도 이 길을 지난다. 배포되는 사본이 다르면 ZIP을 만들지 않는다.
     verify_ffmpeg(BUNDLED_FFMPEG)
+    log(f"wrote {make_package_manifest(APP_FOLDER).name}")
     if ZIP_PATH.exists():
         ZIP_PATH.unlink()
     log(f"zipping → {ZIP_PATH.name} (이거 좀 걸려요)...")
