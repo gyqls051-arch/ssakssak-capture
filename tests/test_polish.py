@@ -1,5 +1,8 @@
 """마무리 3건: 도크 X 단추, 짧아진 처음 안내, 새 사용자 저장 폴더(사진 > 싹싹캡처)."""
+import ctypes
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +10,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 
+from conftest import ROOT
 from ssakkimchi import dock as dock_module
 from ssakkimchi import exit_ad, paths, settings
 from ssakkimchi.actions import default_hotkeys
@@ -16,6 +20,8 @@ from ssakkimchi.hotkey_dialog import HotkeyDialog
 from ssakkimchi.settings_dialog import SettingsDialog
 from ssakkimchi.update_check import UpdateAlertPrefs
 from test_restart_state import FakeRecorder, REAL_SHOW_EXIT_AD, home, launch  # noqa: F401
+
+REAL_PICTURES_DIR = paths.pictures_dir
 
 
 def _dock(edge, room):
@@ -190,6 +196,49 @@ def test_existing_settings_file_without_folder_keeps_the_old_default(pictures, u
     assert json.loads((user_home / "settings.json").read_text(encoding="utf-8")) == {}
 
 
+def test_recording_journal_alone_marks_existing_user(pictures, user_home):
+    user_home.mkdir(parents=True)
+    (user_home / "recordings.json").write_text("{}", encoding="utf-8")
+    assert settings.get_captures_dir().resolve() == (user_home / "captures").resolve()
+    assert not (pictures / "싹싹캡처").exists()
+    assert not (user_home / "settings.json").exists()
+
+
+def test_broken_captures_junction_keeps_existing_user_folder(pictures, user_home, tmp_path):
+    user_home.mkdir(parents=True)
+    target = tmp_path / "old-target"
+    target.mkdir()
+    (target / "old.png").write_bytes(b"old")
+    link = user_home / "captures"
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                          capture_output=True, text=True)
+    assert made.returncode == 0, made.stdout + made.stderr
+    moved = tmp_path / "moved-target"
+    target.rename(moved)
+    try:
+        assert os.path.lexists(link) and not link.exists()
+        folder = settings.get_captures_dir()
+        assert os.path.normcase(str(folder)) == os.path.normcase(str(link))
+        assert not (pictures / "싹싹캡처").exists()
+        assert not (user_home / "settings.json").exists()
+    finally:
+        if moved.exists():
+            moved.rename(target)
+        if os.path.lexists(link):
+            os.rmdir(link)
+    assert (target / "old.png").read_bytes() == b"old"
+
+
+def test_existing_user_check_errors_count_as_existing(pictures, user_home, monkeypatch):
+    user_home.mkdir(parents=True)
+
+    def fail(_path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(paths.os.path, "lexists", fail)
+    assert paths.has_existing_user_data() is True
+
+
 def test_unusable_pictures_falls_back_to_the_old_folder(monkeypatch, user_home, tmp_path):
     blocked = tmp_path / "blocked"
     blocked.write_text("파일이라 폴더가 아님", encoding="utf-8")
@@ -218,3 +267,62 @@ def test_settings_and_guide_show_pictures_folder_in_plain_words(pictures, qapp):
     assert guide.folder_label.text() == "사진 > 싹싹캡처"
     assert guide.folder_label.toolTip() == str(folder)
     guide.deleteLater()
+
+
+class _FakeFunction:
+    def __init__(self, call):
+        self.argtypes = None
+        self.restype = None
+        self._call = call
+
+    def __call__(self, *args):
+        return self._call(*args)
+
+
+def test_pictures_folder_uses_dont_verify_flag_and_no_other_folders(monkeypatch):
+    buffer = ctypes.create_unicode_buffer(r"C:\fake\OneDrive\Pictures")
+    calls = []
+
+    def shell_get(_folder_id, flags, _token, out):
+        calls.append(flags)
+        ctypes.cast(out, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(buffer)
+        return 0
+
+    dlls = []
+
+    def fake_win_dll(name, **_kwargs):
+        dlls.append(name)
+        if name == "shell32":
+            return SimpleNamespace(SHGetKnownFolderPath=_FakeFunction(shell_get))
+        return SimpleNamespace(CoTaskMemFree=_FakeFunction(lambda _ptr: None))
+
+    monkeypatch.setattr(ctypes, "WinDLL", fake_win_dll)
+    monkeypatch.setattr(paths, "pictures_dir", REAL_PICTURES_DIR)
+    assert paths.pictures_dir() == Path(r"C:\fake\OneDrive\Pictures")
+    assert calls == [0x00004000]
+    assert dlls == ["shell32", "ole32"]
+
+
+def test_display_folder_does_not_resolve_or_query_other_folders(monkeypatch):
+    remote_pictures = Path(r"\\server\share\Pictures")
+
+    def no_resolve(*_args, **_kwargs):
+        raise AssertionError("표시용 경로를 resolve 하면 안 됨")
+
+    monkeypatch.setattr(Path, "resolve", no_resolve)
+    monkeypatch.setattr(paths, "pictures_dir", lambda: remote_pictures)
+    assert paths.display_folder(remote_pictures / "싹싹캡처") == "사진 > 싹싹캡처"
+    assert paths.display_folder(Path(r"C:\a\b\c")) == "b > c"
+
+
+def test_installer_expands_shortcut_paths_once():
+    setup = (ROOT / "tools/installer.iss").read_text(encoding="utf-8").replace("\r\n", "\n")
+    icons = setup.split("[Icons]")[1].split("[Registry]")[0]
+    icon_lines = [line for line in icons.splitlines() if line.startswith("Name:")]
+    assert len(icon_lines) == 2
+    assert all("Check: IsOurShortcutOrMissing(" in line and "ExpandConstant(" not in line
+               for line in icon_lines)
+    code = setup.split("[Code]")[1].split("[Run]")[0]
+    helper = code.split("function IsOurShortcutPath(")[1].split("function IsOurShortcut(")[0]
+    assert "ExpandConstant(Link)" not in helper and "ExpandConstant(Path)" not in helper
+    assert code.count("ExpandConstant(Link)") == 2

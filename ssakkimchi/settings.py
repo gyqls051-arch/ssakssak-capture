@@ -128,7 +128,10 @@ def get_captures_dir() -> Path:
         return p
     except (OSError, ValueError):
         p = legacy_captures_dir()
-        p.mkdir(parents=True, exist_ok=True)
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except (OSError, ValueError):
+            pass
         return p
 
 

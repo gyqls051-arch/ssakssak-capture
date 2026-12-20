@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .logging_setup import get_logger
-from .paths import user_root
+from .paths import recordings_path
 from .safe_json import read_json_dict, write_json
 
 
@@ -31,7 +31,7 @@ _lock = threading.Lock()
 
 
 def _path() -> Path:
-    return user_root() / "recordings.json"
+    return recordings_path()
 
 
 @dataclass
