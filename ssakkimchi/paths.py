@@ -1,5 +1,6 @@
 import ctypes
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -119,6 +120,17 @@ def resolved_safe_path(candidate: Path) -> Optional[Path]:
     program_files_x86 = os.environ.get("ProgramFiles(x86)")
     if program_files_x86:
         forbidden_roots.append(Path(program_files_x86).resolve())
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if local_appdata or os.name == "nt":
+        base = local_appdata or str(Path.home() / "AppData" / "Local")
+        # 현재 사용자 설치본은 %LOCALAPPDATA%\Programs 아래에 들어간다. 그 안에 캡처를 저장하면
+        # 업데이트·제거 때 설치 폴더 정리와 섞일 수 있어 저장 폴더로 받지 않는다.
+        forbidden_roots.append((Path(base) / "Programs").resolve())
+    if getattr(sys, "frozen", False):
+        try:
+            forbidden_roots.append(Path(sys.executable).resolve().parent)
+        except (OSError, RuntimeError, ValueError):
+            return None
     for forbidden in forbidden_roots:
         try:
             resolved.relative_to(forbidden)
