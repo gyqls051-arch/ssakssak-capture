@@ -5,6 +5,7 @@ from typing import List, Optional, Set, Tuple
 from PySide6.QtCore import QObject, QRect, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QGuiApplication,
     QImage,
     QPainter,
@@ -200,7 +201,7 @@ class _HintBanner(QWidget):
         exclude_from_capture(self)
 
     def begin(self) -> None:
-        screen = QGuiApplication.primaryScreen()
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         if screen is None:
             return
         avail = screen.availableGeometry()
@@ -212,7 +213,8 @@ class _HintBanner(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
-        ui.paint_capsule(p, "캡처할 창에 마우스를 올리고 클릭하세요 · Esc 취소", self.rect().center(), self.rect())
+        ui.paint_capsule(p, "캡처할 창에 마우스를 올리고 클릭하세요 · Esc·우클릭 취소",
+                         self.rect().center(), self.rect())
 
 
 class WindowCaptureSession(QObject):

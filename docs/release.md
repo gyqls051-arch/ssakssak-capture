@@ -18,4 +18,4 @@
    - `python tools/check_versions.py --published <내려받은 Setup_SsakKimchiCapture_1.2.3.exe>`가 통과하면 main에 올립니다.
 7. **공개 뒤 확인.** 이전 버전 앱에서 설정 → "지금 확인"을 눌러 새 버전 안내가 나오는지 봅니다.
 
-`version_info.txt`와 `tools/installer.iss`의 제품 이름 `SsakSsak Capture`, 설치 ID, 실행 파일 이름은 바꾸지 않습니다. 설치된 앱의 업데이트가 끊깁니다.
+제품 이름은 `싹싹캡처` 하나로 통일되어 있고(`ssakkimchi/tokens.py` · `version_info.txt` · `tools/installer.iss` · `.github/workflows/release.yml`), `python tools/check_versions.py`가 서로 같은지 확인합니다. 설치 ID, 실행 파일 이름(`싹싹김치 캡처.exe`)은 바꾸지 않습니다. 설치된 앱의 업데이트가 끊깁니다.

@@ -75,7 +75,7 @@ jobs:
           SSAK_SIGN_PFX: ${{ secrets.SSAK_SIGN_PFX }}
           SSAK_SIGN_PASSWORD: ${{ secrets.SSAK_SIGN_PASSWORD }}
         shell: pwsh
-        run: ./tools/sign_release.ps1 -Artifact "dist/싹싹김치 캡처/싹싹김치 캡처.exe" -Product "SsakSsak Capture" -Version $env:APP_VERSION
+        run: ./tools/sign_release.ps1 -Artifact "dist/싹싹김치 캡처/싹싹김치 캡처.exe" -Product "싹싹캡처" -Version $env:APP_VERSION
 
       - name: Bundle application
         run: python tools/package.py --bundle-only
@@ -86,7 +86,7 @@ jobs:
           SSAK_SIGN_PFX: ${{ secrets.SSAK_SIGN_PFX }}
           SSAK_SIGN_PASSWORD: ${{ secrets.SSAK_SIGN_PASSWORD }}
         shell: pwsh
-        run: ./tools/sign_release.ps1 -Artifact "dist/Setup_SsakKimchiCapture_$env:APP_VERSION.exe" -Product "SsakSsak Capture" -Version $env:APP_VERSION
+        run: ./tools/sign_release.ps1 -Artifact "dist/Setup_SsakKimchiCapture_$env:APP_VERSION.exe" -Product "싹싹캡처" -Version $env:APP_VERSION
 
       - name: Publish release
         env:

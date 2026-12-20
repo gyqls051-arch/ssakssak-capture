@@ -19,6 +19,8 @@ class TrayController:
         on_record: Callable[[], None] | None = None,
         on_gif: Callable[[], None] | None = None,
         on_update_settings: Callable[[], None] | None = None,
+        on_full: Callable[[], None] | None = None,
+        on_window: Callable[[], None] | None = None,
     ) -> None:
         self._tray = QSystemTrayIcon()
         self._tray.setIcon(app_icon())
@@ -32,10 +34,22 @@ class TrayController:
 
         menu.addSeparator()
 
+        self._actions = {}
+        if on_full is not None:
+            full = QAction("전체 캡처", menu)
+            full.triggered.connect(on_full)
+            menu.addAction(full)
+            self._actions["full"] = full
+        if on_window is not None:
+            window = QAction("창 캡처", menu)
+            window.triggered.connect(on_window)
+            menu.addAction(window)
+            self._actions["window"] = window
+
         region = QAction("부분 캡처", menu)
         region.triggered.connect(on_region)
         menu.addAction(region)
-        self._actions = {"region": region}
+        self._actions["region"] = region
 
         color = QAction("색 추출", menu)
         color.triggered.connect(on_color)

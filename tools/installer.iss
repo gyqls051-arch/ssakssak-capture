@@ -2,9 +2,9 @@
 ; tools/package.py 가 자동으로 컴파일.
 ; 수동 빌드: "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" tools\installer.iss
 
-; 화면에 보이는 이름
+; 화면에 보이는 이름. 파일 속성의 제품 이름도 이 값과 같아야 한다(tools/check_versions.py).
 #define MyAppName "싹싹캡처"
-; 1.0.8 설치본이 만든 바로가기 이름. 1.0.7 까지의 이름은 아래 MyFileName 과 같다.
+; 1.0.8 설치본이 만든 시작 메뉴 폴더·바로가기 이름. 1.0.7 까지의 이름은 아래 MyFileName 과 같다.
 #define MyOldAppName "싹싹김치 캡쳐 도구"
 ; 설치 폴더, 실행 파일, 자동 실행 등록에 쓰는 예전 이름. 바꾸면 업데이트가 끊기거나 두 벌이 된다.
 #define MyFileName "싹싹김치 캡처"
@@ -18,8 +18,8 @@
 AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-; 이미 설치된 앱이 업데이트를 받을 때 비교하는 값이라 바꾸지 않는다.
-VersionInfoProductName=SsakSsak Capture
+; 파일 속성의 제품 이름. version_info.txt · ssakkimchi/tokens.py 와 같은 값이어야 한다.
+VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} 설치
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoProductVersion={#MyAppVersion}
@@ -73,28 +73,39 @@ Type: files; Name: "{app}\_internal\PySide6\Qt6Quick.dll"
 Type: files; Name: "{app}\_internal\PySide6\Qt6Pdf.dll"
 Type: files; Name: "{app}\_internal\PySide6\opengl32sw.dll"
 Type: files; Name: "{app}\_internal\PySide6\plugins\imageformats\qpdf.dll"
-; 예전 이름으로 만든 바로가기 가운데 손대지 않은 것만 지운다. 아래에서 새 이름으로 다시 만든다.
-Type: files; Name: "{group}\{#MyFileName}.lnk"; Check: IsUntouchedShortcut('{group}\{#MyFileName}.lnk')
-Type: files; Name: "{userdesktop}\{#MyFileName}.lnk"; Tasks: desktopicon; Check: IsUntouchedShortcut('{userdesktop}\{#MyFileName}.lnk')
-Type: files; Name: "{group}\{#MyOldAppName}.lnk"; Check: IsUntouchedShortcut('{group}\{#MyOldAppName}.lnk')
-Type: files; Name: "{userdesktop}\{#MyOldAppName}.lnk"; Tasks: desktopicon; Check: IsUntouchedShortcut('{userdesktop}\{#MyOldAppName}.lnk')
+; 옛 시작 메뉴 폴더(싹싹캡처\싹싹캡처, 싹싹김치 캡처\..., 싹싹김치 캡쳐 도구\...)의 바로가기는
+; 이 앱을 가리킬 때만 지우고, 남은 것이 없을 때만 폴더를 지운다.
+Type: files; Name: "{group}\{#MyAppName}.lnk"; Check: IsOurShortcut('{group}\{#MyAppName}.lnk')
+Type: files; Name: "{group}\{#MyFileName}.lnk"; Check: IsOurShortcut('{group}\{#MyFileName}.lnk')
+Type: files; Name: "{group}\{#MyOldAppName}.lnk"; Check: IsOurShortcut('{group}\{#MyOldAppName}.lnk')
+Type: files; Name: "{group}\제거.lnk"; Check: IsOurShortcut('{group}\제거.lnk')
+Type: dirifempty; Name: "{group}"
+Type: files; Name: "{autoprograms}\{#MyFileName}\{#MyFileName}.lnk"; Check: IsOurShortcut('{autoprograms}\{#MyFileName}\{#MyFileName}.lnk')
+Type: files; Name: "{autoprograms}\{#MyFileName}\제거.lnk"; Check: IsOurShortcut('{autoprograms}\{#MyFileName}\제거.lnk')
+Type: dirifempty; Name: "{autoprograms}\{#MyFileName}"
+Type: files; Name: "{autoprograms}\{#MyOldAppName}\{#MyOldAppName}.lnk"; Check: IsOurShortcut('{autoprograms}\{#MyOldAppName}\{#MyOldAppName}.lnk')
+Type: files; Name: "{autoprograms}\{#MyOldAppName}\제거.lnk"; Check: IsOurShortcut('{autoprograms}\{#MyOldAppName}\제거.lnk')
+Type: dirifempty; Name: "{autoprograms}\{#MyOldAppName}"
+; 옛 이름의 바탕화면 바로가기도 이 앱을 가리킬 때만 지운다.
+Type: files; Name: "{userdesktop}\{#MyFileName}.lnk"; Check: IsOurShortcut('{userdesktop}\{#MyFileName}.lnk')
+Type: files; Name: "{userdesktop}\{#MyOldAppName}.lnk"; Check: IsOurShortcut('{userdesktop}\{#MyOldAppName}.lnk')
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"
-Name: "{group}\제거"; Filename: "{uninstallexe}"; IconFilename: "{app}\{#MyAppExeName}"
+; 시작 메뉴에는 폴더 없이 바로가기 하나만 둔다.
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyFileName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Code]
-// 대상이 이번에 설치하는 실행 파일이고 실행 인수와 단축키가 없을 때만 True.
-// 사용자가 손본 바로가기와 읽지 못한 바로가기는 남긴다.
+// 이 앱의 실행 파일(또는 이 앱 폴더의 제거 프로그램)을 가리키고 실행 인수와 단축키가 없을 때만 True.
+// 사용자가 다른 프로그램으로 바꾼 바로가기와 읽지 못한 바로가기는 남긴다.
 // Shell.Application 은 한글 파일 이름을 시스템 언어와 상관없이 읽는다.
-function IsUntouchedShortcut(Link: String): Boolean;
+function IsOurShortcut(Link: String): Boolean;
 var
   Shell, Folder, Item, Shortcut: Variant;
-  Path: String;
+  Path, Target, TargetName: String;
 begin
   Result := False;
   Path := ExpandConstant(Link);
@@ -105,8 +116,16 @@ begin
     Folder := Shell.NameSpace(ExtractFileDir(Path));
     Item := Folder.ParseName(ExtractFileName(Path));
     Shortcut := Item.GetLink;
-    Result := (CompareText(Shortcut.Path, ExpandConstant('{app}\{#MyAppExeName}')) = 0)
-      and (Shortcut.Arguments = '') and (Shortcut.Hotkey = 0);
+    if (Shortcut.Arguments <> '') or (Shortcut.Hotkey <> 0) then
+      Exit;
+    Target := Shortcut.Path;
+    TargetName := ExtractFileName(Target);
+    if CompareText(Target, ExpandConstant('{app}\{#MyAppExeName}')) = 0 then
+      Result := True
+    else if CompareText(ExtractFileDir(Target), ExpandConstant('{app}')) = 0 then
+      Result := (CompareText(ExtractFileName(Path), '제거.lnk') = 0)
+        and (Pos('unins', LowerCase(TargetName)) = 1)
+        and (CompareText(ExtractFileExt(TargetName), '.exe') = 0);
   except
     Log('바로가기를 읽지 못해 남깁니다: ' + Path);
   end;

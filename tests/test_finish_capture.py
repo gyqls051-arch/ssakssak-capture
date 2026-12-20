@@ -1,0 +1,318 @@
+"""마무리 점검: 첫 실행 안내, 단축키 겹침, 보조 모니터 배치, 배율, 저장 경로, 지연 로드."""
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QLabel
+
+from conftest import ROOT
+from ssakkimchi import (actions, capture_preview, capture_storage, coords, distance_overlay, full_capture,
+                        hotkeys, region_capture, settings, toast, update_check, window_capture)
+from ssakkimchi.guide import GuideDialog
+from ssakkimchi.tokens import APP_NAME
+from test_restart_state import home, launch  # noqa: F401 (pytest fixture)
+
+
+def image(w=60, h=40):
+    img = QImage(w, h, QImage.Format_ARGB32)
+    img.fill(0xFF336699)
+    return img
+
+
+# --- 1. 첫 실행 안내 ---
+
+def test_first_run_guide_shows_once_and_can_be_reopened(launch, home, qapp):  # noqa: F811
+    app = launch()
+    guide = app._guide_dialog
+    assert isinstance(guide, GuideDialog) and guide.isVisible()
+    text = "\n".join(label.text() for label in guide.findChildren(QLabel))
+    for word in ("클립보드", "저장 폴더", "트레이", "종료", "우클릭", "단축키", "모니터"):
+        assert word in text, word
+
+    opened = []
+    app._dock.open_captures_dir = lambda: opened.append(1)
+    guide.folder_button.click()
+    assert opened == [1]
+
+    guide.ok_button.click()
+    assert app._guide_dialog is None and app._data["settings"]["guide_seen"] is True
+
+    again = launch()
+    assert again._guide_dialog is None  # 두 번째 실행에는 저절로 뜨지 않는다
+    again.show_guide()
+    assert again._guide_dialog is not None and again._guide_dialog.isVisible()
+    again.quit()
+    assert again._guide_dialog is None
+
+
+def test_settings_can_reopen_the_guide(launch, monkeypatch):  # noqa: F811
+    app = launch()
+    if app._guide_dialog is not None:
+        app._guide_dialog.close()
+
+    def use(dialog):
+        dialog.guide_button.click()
+
+    monkeypatch.setattr("ssakkimchi.app.SettingsDialog.exec", use)
+    app.open_settings()
+    assert app._guide_dialog is not None and app._guide_dialog.isVisible()
+    app._guide_dialog.close()
+
+
+# --- 2. 단축키 겹침 ---
+
+def test_duplicate_hotkeys_are_refused_not_silently_overwritten(qapp, monkeypatch):
+    listeners = []
+
+    class Listener:
+        def __init__(self, mapping):
+            self.mapping = mapping
+            listeners.append(self)
+
+        def start(self):
+            pass
+
+        stop = start
+
+    monkeypatch.setattr(hotkeys._pkb, "GlobalHotKeys", Listener)
+    manager = hotkeys.HotkeyManager()
+    ok = manager.start({"region": "<alt>+1", "full": "<alt>+1", "color": "<alt>+5"})
+    assert ok
+    assert set(manager.rejected) == {"region", "full"} and manager.duplicates == ["<alt>+1"]
+    assert manager.registered == {"color": "<alt>+5"}
+    assert "<alt>+1" not in listeners[0].mapping and "<alt>+5" in listeners[0].mapping
+    manager.stop()
+
+
+def test_duplicate_hotkey_message_tells_the_user(launch):  # noqa: F811
+    app = launch()
+    bindings = app._current_hotkey_bindings()
+    bindings["full"] = bindings["region"]
+    app._apply_hotkeys(bindings)
+    text = app._rejected_hotkeys_text()
+    assert "같은 단축키를 여러 동작에" in text and "부분 캡처" in text and "전체 캡처" in text
+
+
+def test_cleared_hotkeys_are_not_called_a_failure(launch):  # noqa: F811
+    app = launch()
+    app.toasts.clear()
+    app._data["settings"]["hotkeys"] = {a.key: "" for a in actions.ACTIONS}
+    app.start()
+    assert not any("등록 실패" in text for text in app.toasts)
+
+
+def test_tray_has_full_and_window_captures(launch):  # noqa: F811
+    app = launch()
+    texts = [a.text() for a in app._tray._menu.actions() if a.text()]
+    assert "전체 캡처\tAlt+2" in texts and "창 캡처\tAlt+3" in texts and f"{APP_NAME} 종료" in texts
+    assert set(app._tray._actions) >= {"full", "window", "region", "color", "record", "gif"}
+
+
+# --- 3. 보조 모니터·배율 ---
+
+class FakeScreen:
+    def __init__(self, geometry, ratio):
+        self._g, self._r = geometry, ratio
+
+    def geometry(self):
+        return QRect(self._g)
+
+    def availableGeometry(self):
+        return QRect(self._g)
+
+    def devicePixelRatio(self):
+        return self._r
+
+    def name(self):
+        return "fake"
+
+
+@pytest.fixture
+def two_screens(monkeypatch):
+    primary = FakeScreen(QRect(0, 0, 1920, 1040), 1.0)
+    second = FakeScreen(QRect(1920, 0, 1707, 960), 1.5)
+    monkeypatch.setattr(capture_preview.QGuiApplication, "screenAt", staticmethod(lambda _p: second))
+    monkeypatch.setattr(capture_preview.QGuiApplication, "primaryScreen", staticmethod(lambda: primary))
+    monkeypatch.setattr(toast.QGuiApplication, "screenAt", staticmethod(lambda _p: second))
+    monkeypatch.setattr(toast.QGuiApplication, "primaryScreen", staticmethod(lambda: primary))
+    monkeypatch.setattr(window_capture.QGuiApplication, "screenAt", staticmethod(lambda _p: second))
+    monkeypatch.setattr(window_capture.QGuiApplication, "primaryScreen", staticmethod(lambda: primary))
+    return primary, second
+
+
+def test_preview_and_toast_open_on_the_capture_monitor(qapp, two_screens):
+    _primary, second = two_screens
+    preview = capture_preview.CapturePreview()
+    preview.show_capture(image(), Path("a.png"), "저장 완료")
+    avail = second.availableGeometry()
+    assert preview.x() >= avail.x()
+    assert preview.x() + preview.width() == avail.x() + avail.width() - capture_preview.EDGE_MARGIN
+    assert preview.y() + preview.height() == avail.y() + avail.height() - capture_preview.EDGE_MARGIN
+    preview.hide()
+
+    toast.Toast.show_text("안내", duration_ms=100)
+    tip = toast.Toast._instance
+    assert tip.x() >= avail.x() and tip.x() + tip.width() <= avail.x() + avail.width()
+    tip.hide()
+
+
+def test_window_hint_opens_on_the_capture_monitor(qapp, two_screens):
+    _primary, second = two_screens
+    banner = window_capture._HintBanner()
+    banner.begin()
+    avail = second.availableGeometry()
+    assert banner.x() == avail.x() + (avail.width() - banner.width()) // 2
+    banner.hide()
+
+
+def test_region_overlay_reports_and_crops_in_physical_pixels(qapp, monkeypatch):
+    overlay = region_capture.RegionCaptureOverlay()
+    overlay._dpr = 1.5
+    overlay._virtual_geom = QRect(1920, 0, 1707, 960)
+    overlay.setGeometry(overlay._virtual_geom)
+
+    frozen = image(2560, 1440)
+    cropped = overlay._crop_frozen(frozen, QRect(100, 100, 200, 150))
+    assert (cropped.width(), cropped.height()) == (300, 225)
+
+    grabbed = []
+    monkeypatch.setattr(region_capture, "screen_physical_geometry", lambda _s: QRect(1920, 0, 2560, 1440))
+    monkeypatch.setattr(region_capture, "grab_qimage", lambda region: grabbed.append(region) or QImage())
+    overlay._screen = object()
+    overlay._grab(QRect(100, 100, 200, 150))
+    assert grabbed == [{"left": 2070, "top": 150, "width": 300, "height": 225}]
+
+    shown = []
+    monkeypatch.setattr(region_capture.ui, "paint_capsule", lambda _p, text, *_a, **_k: shown.append(text))
+    canvas = QImage(800, 600, QImage.Format_ARGB32)
+    painter = QPainter(canvas)
+    overlay._draw_size_badge(painter, QRect(100, 100, 200, 150))
+    painter.end()
+    assert shown == ["300 × 225"]
+
+    cancelled = []
+    overlay.cancelled.connect(lambda: cancelled.append(1))
+    overlay.mousePressEvent(SimpleNamespace(button=lambda: Qt.RightButton))
+    assert cancelled == [1] and not overlay.isVisible()
+
+
+def test_distance_is_reported_in_physical_pixels(qapp):
+    overlay = distance_overlay.DistanceOverlay()
+    overlay._dpr = 1.5
+    overlay._start = QPoint(10, 10)
+    measured = []
+    overlay.measured.connect(lambda dx, dy, dist: measured.append((dx, dy, dist)))
+    event = SimpleNamespace(button=lambda: Qt.LeftButton,
+                            position=lambda: SimpleNamespace(toPoint=lambda: QPoint(110, 60)))
+    overlay.mousePressEvent(event)
+    assert measured == [(150, 75, math.hypot(150, 75))]
+
+
+def test_window_highlight_aligns_on_scaled_second_monitor(qapp, monkeypatch):
+    screen = FakeScreen(QRect(1920, 0, 1707, 960), 1.5)
+    monkeypatch.setattr(coords, "_screen_pairs", lambda: [(screen, QRect(1920, 0, 2560, 1440))])
+    monkeypatch.setattr(window_capture, "virtual_desktop_geometry", lambda: QRect(0, 0, 3627, 960))
+    session = window_capture.WindowCaptureSession()
+    highlight = session._highlight
+    highlight._virtual_geom = QRect(0, 0, 3627, 960)
+    highlight.setGeometry(highlight._virtual_geom)
+    highlight.set_target((2070, 150, 2670, 600))
+    assert highlight._target_rect == QRect(2020, 100, 400, 300)
+    highlight.hide()
+
+
+def test_full_and_window_capture_use_physical_monitor_coordinates(monkeypatch, qapp):
+    screen = FakeScreen(QRect(1920, 0, 1707, 960), 1.5)
+    monkeypatch.setattr(coords, "_physical_rect_for", lambda s: QRect(1920, 0, 2560, 1440) if s is screen else None)
+    regions = []
+    monkeypatch.setattr(full_capture, "grab_qimage", lambda region: regions.append(region) or image())
+    full_capture.capture_screen_image(screen)
+    assert regions == [{"left": 1920, "top": 0, "width": 2560, "height": 1440}]
+
+    monkeypatch.setattr(coords, "_screen_pairs", lambda: [(screen, QRect(1920, 0, 2560, 1440))])
+    assert coords.physical_to_logical_rect(QRect(2070, 150, 600, 450)) == QRect(2020, 100, 400, 300)
+
+
+def test_preview_says_the_picture_was_copied(launch):  # noqa: F811
+    app = launch()
+    app._on_region_captured(image())
+    assert "클립보드에도 복사됨" in app._preview._meta.text()
+
+
+# --- 4. 저장 경로·임시 파일 ---
+
+def test_captures_dir_refuses_system_folders(monkeypatch, tmp_path):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for bad in (Path(os.environ["SystemRoot"]) / "System32", Path("\\\\?\\C:\\captures"),
+                Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "captures", Path("captures")):
+        assert settings.set_captures_dir(bad) is False
+        assert settings.get_captures_dir() == settings.default_captures_dir()
+
+    good = tmp_path / "내 캡처"
+    assert settings.set_captures_dir(good) is True
+    assert settings.get_captures_dir() == good and good.is_dir()
+
+
+def test_relative_saved_folder_in_settings_file_falls_back(monkeypatch, tmp_path):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    user_root = tmp_path / ".ssakkimchi"
+    user_root.mkdir(parents=True)
+    (user_root / "settings.json").write_text('{"captures_dir": "captures"}', encoding="utf-8")
+    assert settings.get_captures_dir() == settings.default_captures_dir()
+
+
+def test_failed_save_leaves_no_empty_file(monkeypatch, tmp_path):
+    folder = tmp_path / "captures"
+    folder.mkdir()
+    monkeypatch.setattr(capture_storage, "captures_dir", lambda: folder)
+
+    class Broken:
+        def isNull(self):
+            return False
+
+        def save(self, _path, _fmt):
+            return False
+
+    assert capture_storage.save_image(Broken(), "region") is None
+    assert list(folder.iterdir()) == []
+
+
+def test_capture_kind_cannot_leave_the_folder(monkeypatch, tmp_path):
+    folder = tmp_path / "captures"
+    folder.mkdir()
+    monkeypatch.setattr(capture_storage, "captures_dir", lambda: folder)
+    path = capture_storage.save_image(image(), kind="..\\..\\evil")
+    assert path is not None and path.parent == folder and ".." not in path.name and path.suffix == ".png"
+
+
+def test_update_metadata_only_comes_from_the_official_https_address():
+    with pytest.raises(ValueError):
+        update_check.fetch_version_json("http://raw.githubusercontent.com/gyqls051-arch/ssakssak-capture/main/version.json")
+    with pytest.raises(ValueError):
+        update_check.fetch_version_json("https://evil.example/gyqls051-arch/ssakssak-capture/main/version.json")
+    with pytest.raises(ValueError):
+        update_check.fetch_version_json("https://raw.githubusercontent.com/gyqls051-arch/ssakssak-capture/../x/version.json")
+    with pytest.raises(ValueError):
+        update_check._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://evil.example/x")
+    assert update_check._is_safe_http_url("https://github.com/gyqls051-arch/ssakssak-capture/releases/latest")
+    assert not update_check._is_safe_http_url("https://github.com/someone/ssakssak-capture/releases/latest")
+
+
+# --- 5. 시작할 때 무거운 모듈을 읽지 않는다 ---
+
+def test_app_import_skips_optional_heavy_modules(tmp_path):
+    env = {**os.environ, "USERPROFILE": str(tmp_path), "PYTHONPATH": str(ROOT),
+           "QT_QPA_PLATFORM": "offscreen", "QT_QPA_FONTDIR": "C:/Windows/Fonts"}
+    code = ("import sys, ssakkimchi.app; "
+            "print(','.join(m for m in ('PIL', 'numpy', 'winsdk', 'ssakkimchi.scroll_capture', "
+            "'ssakkimchi.ocr_engine') if m in sys.modules))")
+    done = subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True,
+                          timeout=60, cwd=str(ROOT))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "", done.stdout

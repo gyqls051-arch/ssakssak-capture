@@ -214,15 +214,23 @@ def test_names_change_but_update_identity_does_not(launch):  # noqa: F811
     info = (ROOT / "version_info.txt").read_text(encoding="utf-8")
     setup = (ROOT / "tools/installer.iss").read_text(encoding="utf-8")
     config = launch()._update_client.config
-    assert f"'ProductName','{config.product}'" in info and f"VersionInfoProductName={config.product}" in setup
+    assert f"'ProductName','{config.product}'" in info and config.product == APP_NAME
+    assert "VersionInfoProductName={#MyAppName}" in setup
     assert f"'FileDescription','{APP_NAME}'" in info and "041204B0" in info
     assert f'#define MyAppName "{APP_NAME}"' in setup and f'#define MyAppExeName "{config.target_name}"' in setup
     assert "AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}" in setup
     assert '#define MyFileName "싹싹김치 캡처"' in setup and r"DefaultDirName={userpf}\{#MyFileName}" in setup
     assert 'ValueName: "{#MyFileName}"' in setup
-    # 옛 이름 바로가기는 손대지 않은 것만 지운다
+    # 시작 메뉴에는 폴더 없이 바로가기 하나만 둔다(예전의 싹싹캡처\싹싹캡처 이중 폴더 없음).
+    icons = setup.split("[Icons]")[1].split("[Registry]")[0]
+    assert 'Name: "{autoprograms}\\{#MyAppName}"' in icons and "{group}" not in icons
+    assert "제거" not in icons
+    assert re.findall(r'AppUserModelID: "([^"]+)"', setup) == [APP_USER_MODEL_ID] * 2
+    # 옛 바로가기는 이 앱을 가리킬 때만 지우고, 옛 폴더는 비었을 때만 지운다.
     deletes = setup.split("[InstallDelete]")[1].split("[Icons]")[0]
     lines = [line for line in deletes.splitlines() if line.startswith("Type:")]
-    lines = [line for line in lines if ".lnk" in line]
-    assert len(lines) == 4 and all("Check: IsUntouchedShortcut(" in line for line in lines)
-    assert re.findall(r'AppUserModelID: "([^"]+)"', setup) == [APP_USER_MODEL_ID] * 2
+    links = [line for line in lines if ".lnk" in line]
+    assert len(links) == 10 and all("Check: IsOurShortcut(" in line for line in links)
+    dirs = [line for line in lines if line.startswith("Type: dirifempty;")]
+    assert len(dirs) == 3 and all("{app}" not in line for line in dirs)
+    assert "function IsOurShortcut(" in setup and "IsUntouchedShortcut" not in setup

@@ -9,7 +9,7 @@ from ssakkimchi.app import SsakKimchiApp
 
 URL = "https://github.com/gyqls051-arch/ssakssak-capture/releases/latest"
 CONFIG = ssak_installer.Config("ssakssak-capture", "Setup_SsakKimchiCapture_{version}.exe", "inno",
-                               "SsakSsak Capture", "싹싹김치 캡처.exe")
+                               "싹싹캡처", "싹싹김치 캡처.exe")
 
 
 class FakeClient:

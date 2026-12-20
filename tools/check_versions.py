@@ -23,10 +23,37 @@ PLACES = (
     ("version_info.txt", rf"'(?:FileVersion|ProductVersion)','({NUMBER})'", 2),
     ("version_info.txt", r"(?:filevers|prodvers)=\((\d+, *\d+, *\d+), *0\)", 2),
 )
+# 화면·파일 속성에 보이는 제품 이름. tokens.py 의 APP_NAME 하나를 기준으로 나머지가 같은지 본다.
+PRODUCT_PLACES = (
+    ("ssakkimchi/tokens.py", r'^APP_NAME = "([^"]+)"', 1),
+    ("version_info.txt", r"'ProductName','([^']+)'", 1),
+    ("version_info.txt", r"'InternalName','([^']+)'", 1),
+    ("tools/installer.iss", r'^#define MyAppName "([^"]+)"', 1),
+    (".github/workflows/release.yml", r'-Product "([^"]+)"', 2),
+)
+PACKAGE_USES_TOKEN = ("tools/package.py", '"-Product", APP_PRODUCT_NAME')
 
 
 def _key(version: str) -> tuple:
     return tuple(map(int, version.split(".")))
+
+
+def _product_problems(root: Path) -> list[str]:
+    found, product = [], ""
+    for name, pattern, count in PRODUCT_PLACES:
+        text = (root / name).read_text(encoding="utf-8")
+        values = re.findall(pattern, text, re.M)
+        product = product or (values[0] if values else "")
+        if len(values) != count:
+            found.append(f"{name}: 제품 이름 {count}곳 가운데 {len(values)}곳만 찾음")
+        found += [f"{name}: 제품 이름 {v!r} 인데 ssakkimchi/tokens.py 는 {product!r}" for v in values if v != product]
+    name, needle = PACKAGE_USES_TOKEN
+    if needle not in (root / name).read_text(encoding="utf-8"):
+        found.append(f"{name}: 서명할 때 APP_PRODUCT_NAME 을 쓰지 않음")
+    installer = (root / "tools/installer.iss").read_text(encoding="utf-8")
+    if not re.search(r"^VersionInfoProductName=\{?#MyAppName\}", installer, re.M):
+        found.append("tools/installer.iss: VersionInfoProductName 이 MyAppName 과 연결돼 있지 않음")
+    return found
 
 
 def problems(root: Path = ROOT, tag: str = "", setup: Path | None = None) -> list[str]:
@@ -38,6 +65,7 @@ def problems(root: Path = ROOT, tag: str = "", setup: Path | None = None) -> lis
         if len(values) != count:
             found.append(f"{name}: 버전 {count}곳 가운데 {len(values)}곳만 찾음")
         found += [f"{name}: {v} 인데 ssakkimchi/version.py 는 {version}" for v in values if v != version]
+    found += _product_problems(root)
     if not version:
         return found
     if tag and tag != f"v{version}":

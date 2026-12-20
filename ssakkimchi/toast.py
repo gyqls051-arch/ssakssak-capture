@@ -4,7 +4,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QGuiApplication
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QCursor, QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from . import ui
@@ -101,7 +101,8 @@ class Toast(QWidget):
             self.hide()
 
     def _place(self) -> None:
-        screen = QGuiApplication.primaryScreen()
+        # 캡처한 모니터(커서가 있는 화면)에 띄운다.
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
         if screen is None:
             return
         avail = screen.availableGeometry()

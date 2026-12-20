@@ -54,21 +54,21 @@ from .ssak_installer import Client as UpdateClient, Config as UpdateConfig
 
 log = get_logger("app")
 from .region_capture import RegionCaptureOverlay
-from .scroll_capture import MAX_FRAMES, ScrollCaptureController
 from .shell_utils import reveal_in_explorer
 from .storage import load_data, prtsc_record, save_data
 from .toast import Toast
-from .tokens import APP_NAME, PALETTE_MAX_HISTORY, PANEL_GAP, PANEL_HEIGHT
+from .tokens import APP_NAME, APP_PRODUCT_NAME, PALETTE_MAX_HISTORY, PANEL_GAP, PANEL_HEIGHT
 from .tray import TrayController
 from .window_capture import WindowCaptureSession
 
-try:
-    from .ocr_engine import OcrWorker, is_available as ocr_available
-except Exception:
-    OcrWorker = None
 
-    def ocr_available() -> bool:
+def ocr_available() -> bool:
+    """Windows OCR을 쓸 수 있는지. winsdk 는 OCR을 처음 쓸 때만 읽는다(시작 시간)."""
+    try:
+        from .ocr_engine import is_available
+    except Exception:
         return False
+    return is_available()
 
 
 class SsakKimchiApp:
@@ -79,7 +79,7 @@ class SsakKimchiApp:
         self._update_info: dict = {}
         self._capture_pending = False
         self._update_client = UpdateClient(
-            UpdateConfig("ssakssak-capture", "Setup_SsakKimchiCapture_{version}.exe", "inno", "SsakSsak Capture", "싹싹김치 캡처.exe"),
+            UpdateConfig("ssakssak-capture", "Setup_SsakKimchiCapture_{version}.exe", "inno", APP_PRODUCT_NAME, "싹싹김치 캡처.exe"),
             VERSION, self._update_bridge.received.emit)
 
         # PrtSc 레지스트리 안전망: 앱 시작 시점의 '원래 값'을 보존해 두고,
@@ -122,6 +122,8 @@ class SsakKimchiApp:
             on_record=self._toggle_record_video,
             on_gif=self._toggle_record_gif,
             on_update_settings=self.open_settings,
+            on_full=self.start_full_capture,
+            on_window=self.start_window_capture,
         )
 
         self._panel.set_palette(self._data.get("palette", []))
@@ -168,12 +170,16 @@ class SsakKimchiApp:
         self._recorder.recover_leftovers()
         self._dock.show_anchored()
         self._sync_prtsc_route()
-        if not self._apply_hotkeys(self._current_hotkey_bindings()):
+        bindings = self._current_hotkey_bindings()
+        ok = self._apply_hotkeys(bindings)
+        if self._hotkeys.rejected:
+            Toast.show_text(self._rejected_hotkeys_text(), duration_ms=4000)
+        elif not ok and any((v or "").strip() for v in bindings.values()):
             Toast.show_text(
                 "전역 단축키 등록 실패 — 도크/트레이로 이용해 주세요", duration_ms=3200
             )
-        elif self._hotkeys.rejected:
-            Toast.show_text(self._rejected_hotkeys_text(), duration_ms=4000)
+        if not self._data["settings"].get("guide_seen"):
+            self.show_guide()
         self._update_client.recover()
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
         self._check_updates_at_start()
@@ -188,6 +194,7 @@ class SsakKimchiApp:
     _quit_after_recording = False
     _quit_prompt_open = False
     _settings_dialog = None
+    _guide_dialog = None
 
     def _save_data(self) -> bool:
         """설정 저장. 실패해도 앱은 계속 쓰고, 다음 실행에 남지 않는다고 알린다."""
@@ -207,7 +214,32 @@ class SsakKimchiApp:
     def _rejected_hotkeys_text(self) -> str:
         labels = dict(action_labels())
         names = ", ".join(labels.get(a, a) for a in self._hotkeys.rejected)
+        if getattr(self._hotkeys, "duplicates", None):
+            return (f"같은 단축키를 여러 동작에 지정해 등록하지 못했습니다: {names}\n"
+                    "단축키 설정에서 겹치지 않게 바꿔 주세요")
         return f"등록하지 못한 단축키: {names}\n단축키 설정에서 다른 키로 바꿔 주세요"
+
+    def show_guide(self) -> None:
+        """처음 사용 안내를 연다. 처음 켤 때 한 번만 저절로 뜬다."""
+        if self._guide_dialog is not None:
+            self._guide_dialog.raise_()
+            self._guide_dialog.activateWindow()
+            return
+        from .guide import GuideDialog
+        dlg = GuideDialog(self._captures_folder())
+        dlg.folder_requested.connect(self._dock.open_captures_dir)
+        dlg.finished.connect(self._on_guide_closed)
+        self._guide_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def _on_guide_closed(self, _result: int = 0) -> None:
+        self._guide_dialog = None
+        settings = self._data.setdefault("settings", {})
+        if settings.get("guide_seen") is not True:
+            settings["guide_seen"] = True
+            self._save_data()
 
     def _check_updates_at_start(self) -> None:
         """자동 확인. 꺼 두었으면 같은 파일을 한 번만 읽어 사용 중지 안내에만 쓴다."""
@@ -257,6 +289,7 @@ class SsakKimchiApp:
         dlg.prtsc_takeover_requested.connect(lambda: change_prtsc(self.take_over_prtsc_key))
         dlg.prtsc_release_requested.connect(lambda: change_prtsc(self.release_prtsc_key))
         dlg.about_requested.connect(self.show_about_dialog)
+        dlg.guide_requested.connect(self.show_guide)
         dlg.auto_check_changed.connect(
             lambda on: self._change_update_prefs(set_auto_check_enabled, on))
         dlg.alerts_reset_requested.connect(
@@ -288,7 +321,8 @@ class SsakKimchiApp:
     def _update_busy(self) -> bool:
         return (self._recorder.is_active() or self._scroll_controller is not None
                 or self._ocr_worker is not None or self._capture_pending
-                or self._color_active or self._preview.isVisible())
+                or self._color_active or self._preview.isVisible()
+                or getattr(self, "_guide_dialog", None) is not None)
 
     def _on_update_result(self, d: dict) -> None:
         if self._quitting:
@@ -765,6 +799,8 @@ class SsakKimchiApp:
         QTimer.singleShot(180, lambda: self._begin_shared_overlay("scroll"))
 
     def _on_scroll_region_picked(self, rect: QRect, screen) -> None:
+        # PIL·numpy 는 스크롤 캡처를 처음 쓸 때만 읽는다(시작 시간).
+        from .scroll_capture import ScrollCaptureController
         if self._scroll_controller is not None:
             try:
                 self._scroll_controller.cancel()
@@ -788,6 +824,7 @@ class SsakKimchiApp:
         self._deliver_capture(image, kind="scroll", label=label)
         notes = []
         if hit_limit:
+            from .scroll_capture import MAX_FRAMES
             notes.append(f"페이지를 끝까지 담지 못했습니다 · 한 번에 담는 {MAX_FRAMES}장을 다 썼습니다\n"
                          "나머지는 이어지는 곳부터 다시 캡처해 주세요")
         if not complete:
@@ -814,6 +851,10 @@ class SsakKimchiApp:
         QTimer.singleShot(180, lambda: self._begin_shared_overlay("ocr"))
 
     def _on_ocr_region_picked(self, image: QImage) -> None:
+        try:
+            from .ocr_engine import OcrWorker
+        except Exception:
+            OcrWorker = None
         if OcrWorker is None:
             self._restore_after_capture()
             Toast.show_text("OCR 모듈 없음")
@@ -1184,6 +1225,11 @@ class SsakKimchiApp:
             pass
         try:
             self._dock.hide_all()
+        except Exception:
+            pass
+        try:
+            if self._guide_dialog is not None:
+                self._guide_dialog.close()
         except Exception:
             pass
         try:
