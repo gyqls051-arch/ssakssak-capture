@@ -66,6 +66,7 @@ package.bat
 - **좌표계: Win32/DWM/mss는 물리 픽셀, Qt는 논리 픽셀.** 변환은 반드시 `coords.py` 헬퍼로. `논리×dpr` 직접 계산은 배율 다른 보조 모니터에서 틀림. **Qt6 `QScreen.name()`은 GDI 장치명(`\\.\DISPLAY1`)이 아니라 모델명("BenQ GW2480 (1)")을 반환**(실측) → 이름 매칭 불가, coords.py는 원점 정렬+크기 검증 위상 매칭 사용.
 - **PyInstaller 번들 시 `sys._MEIPASS`** 안에 `bin/ffmpeg.exe` + `assets/` 들어감. 개발 환경에선 프로젝트 루트 기준으로 찾도록 fallback 처리됨.
 - **single_instance** 타임아웃: 200ms → 800ms × 3회 retry (시스템 부하 시 false negative 방지).
+- **실행 중 설치 덮어쓰기 검증은 offscreen으로는 불가.** Inno Restart Manager가 앱 창에 종료 메시지를 보내야 하는데 offscreen 앱에는 창이 없고, 서로 다른 Windows 데스크톱 간 스레드 메시지도 닿지 않는다. 화면에 창을 띄우지 않고 검증하려면 앱과 설치 프로그램을 같은 숨은 Windows 데스크톱(`CreateDesktopW`)에서 띄운다.
 
 ---
 
@@ -92,9 +93,10 @@ package.bat
 
 ---
 
-## ⏸ 현재 상태 (2026-07-08 기준)
+## ⏸ 현재 상태 (2026-12-20 기준)
 
 **진행 중**: `DEVELOPMENT_PLAN.md` 기반 개선 작업.
+- **v1.0.9 로컬 최종 검증 완료(미푸시·미태그·미릴리스).** 실제 배포/고정 이름 자산 첨부/공홈 반영은 사용자 승인 후 별도 작업.
 - **Phase 1+2 완료 → v1.0.4 빌드·릴리즈 게시 완료 (2026-07-10).** 남은 것: 실기 테스트 2건(150% 배율 창 캡처, 듀얼모니터 창 캡처 마우스 이벤트 — HANDOFF.md), 종료 배너(사용자 제공 대기).
 - Phase 3(핀/지연캡처/영역반복/자동실행), Phase 4(주석 에디터)는 미착수 — 지시서는 DEVELOPMENT_PLAN.md에 완비. 혼합 DPI 녹화 영역 한계는 백로그 B-8.
 
@@ -145,6 +147,8 @@ package.bat
 - **16차** (2026-12-17): **v1.0.9 (미공개)** — GPL 전용 Qt Virtual Keyboard 와 안 쓰는 Qt 부품을 `build.spec` `_DROP` 으로 빼고 이름을 싹싹캡처로 변경. ⚠ Inno 덮어 설치는 옛 파일을 안 지우므로, 배포에서 파일을 뺄 때는 `installer.iss` `[InstallDelete]` 에 정확한 경로를 함께 넣는다.
 - **17차** (2026-12-20): **검토 FAIL 수정 (미푸시, 로컬 커밋)** — 설정에서 연 처음 안내를 설정 창 부모로 열어 모달 중에도 조작 가능, 1.0.9 이하가 적어 둔 상대 저장 경로는 작업 폴더 기준으로 이어 쓰고 절대 경로로 이관(쓸 수 없으면 실제 저장 위치 안내), CI Python 3.12.16 고정(CVE-2026-115557). 첫 사용 화면 5곳(안내 단축키 기본값 표시·미리보기 종류/시각·저장 실패 시 폴더 열기 유지·설정의 처음 안내 분리·종료 배너 닫기 확대)과 단축키 키 집합 중복 검사·PNG 임시 파일 저장도 함께 수정. 결과: `C:/Temp/ssak-finish/capture/FIX-1.md`.
 - **18차** (2026-12-20): **재검토 FAIL 3건 수정 (미푸시, 로컬 커밋)** — 배포 Python은 3.12.10으로 되돌림(3.12.16은 Windows 설치본이 없고, 3.13.18은 source-only·3.13.17은 CVE 미수정), `requirements.txt`를 전이 의존성까지 버전·해시 고정하고 CI는 `pip install --require-hashes -r requirements.txt`(pip 자체 업그레이드 제거). PNG는 임시 파일에 쓴 뒤 Windows `os.rename`으로 최종 이름을 배타적으로 게시하고 충돌 시 새 이름으로 재시도. 설정 경로 이관은 같은 RLock 안에서 첫 상대 값이 그대로일 때만 쓰고, 재읽기 실패(`read_json_dict_or_none`)나 값 변경 시 건너뜀. 한계·3.14 이전 조건은 `docs/release.md`. 결과: `C:/Temp/ssak-finish/capture/FIX-2.md`.
+- **19차** (2026-12-20): **저장 경로 잠금 수정 (미푸시, 로컬 커밋 `9234063`)** — 저장 폴더 확인·이관 준비를 설정 RLock 밖으로 옮겨, 느린 네트워크 경로나 잠긴 폴더 조회 동안 설정 저장/읽기가 함께 멈추지 않게 함. 결과: `C:/Temp/ssak-finish/capture/FIX-3.md`.
+- **20차** (2026-12-20): **설치 바로가기 보존 + v1.0.9 최종 로컬 검증 (미푸시, 로컬 커밋 `213fd75`)** — Inno `[InstallDelete]`의 바탕화면 링크 정리를 `desktopicon` 작업 선택 때만 적용하고, 같은 이름이라도 우리가 만든 링크가 아니면 덮지 않게 `[Icons]`에 `IsOurShortcutOrMissing` 검사 추가. 전체 pytest 598 passed/19 skipped, Python 3.12.10 해시 고정 venv 빌드, 빌드 exe 숨김 스모크 2회, 시험 AppId 설치 행렬(신규/재설치/구형식 덮어쓰기/실행 중 덮어쓰기/제거 후 데이터 보존) 통과. 실행 중 덮어쓰기는 앱과 설치 프로그램을 같은 숨은 데스크톱에서 띄워 검증. 최종 증거: `C:/Temp/ssak-finish/capture/FINAL.md`.
 
 ---
 
