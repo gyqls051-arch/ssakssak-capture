@@ -14,9 +14,11 @@ from . import ui
 from .capture_exclude import exclude_from_capture
 from .capture_core import active_screen_info, grab_qimage
 from .coords import screen_physical_geometry
+from .logging_setup import get_logger
 from .tokens import COLORS
 
 
+log = get_logger("region_capture")
 DIM_COLOR = QColor(25, 24, 30, 110)
 
 
@@ -91,6 +93,10 @@ class _ScreenSurface(QWidget):
 
     def end_session(self) -> None:
         self._release_keyboard()
+        self._start = None
+        self._end = None
+        self._frozen = None
+        self._frozen_pm = QPixmap()
         self.hide()
 
     def _grab_keyboard(self) -> None:
@@ -109,6 +115,11 @@ class _ScreenSurface(QWidget):
         # 얼린 프레임은 표시 중에만 유지
         self._frozen = None
         self._frozen_pm = QPixmap()
+
+    def closeEvent(self, event) -> None:
+        # 창 닫기(Alt+F4 등)도 다른 모니터의 선택 창까지 함께 닫고 취소로 알린다.
+        self._controller._cancel()
+        event.accept()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key_Escape:
@@ -282,7 +293,19 @@ class RegionCaptureOverlay(_ScreenSurface):
         """지금 이 선택 화면을 이루는 모니터별 창 목록."""
         return [self, *self._extra_surfaces]
 
-    def begin(self, freeze: bool = True) -> None:
+    def begin(self, freeze: bool = True, require_excluded: bool = False) -> int:
+        """모든 모니터의 선택 창을 띄운다. 중간에 실패하면 모든 창과 프레임을 정리하고 취소로 알린다.
+        require_excluded(녹화 중)이면 녹화 화면에서 뺄 수 없는 보조 모니터에는 창을 띄우지 않는다."""
+        try:
+            return self._begin(freeze, require_excluded)
+        except Exception:
+            log.exception("region overlay begin failed")
+            self._hide_all()
+            self.cancelled.emit()
+            return 0
+
+    def _begin(self, freeze: bool, require_excluded: bool) -> int:
+        self._hide_all()
         screens = [s for s in QGuiApplication.screens() if s is not None]
         if screens:
             active = QGuiApplication.screenAt(QCursor.pos())
@@ -309,10 +332,21 @@ class RegionCaptureOverlay(_ScreenSurface):
                 extra.end_session()
                 extra.deleteLater()
             self._extra_surfaces.clear()
+        allowed = [self]
+        for surface in self._extra_surfaces:
+            if require_excluded and not exclude_from_capture(surface):
+                surface.end_session()
+                continue
+            allowed.append(surface)
         self._install_filter()
-        for surface in self.surfaces():
+        for surface in allowed:
             surface.begin_surface(freeze)
         self._activate(self)
+        return len(allowed)
+
+    def dismiss(self) -> None:
+        """선택 중이 아닐 때(앱 종료 등) 남은 선택 창과 프레임을 소리 없이 정리한다."""
+        self._hide_all()
 
     def _install_filter(self) -> None:
         app = QApplication.instance()
@@ -347,7 +381,10 @@ class RegionCaptureOverlay(_ScreenSurface):
     def _hide_all(self) -> None:
         self._remove_filter()
         for surface in self.surfaces():
-            surface.end_session()
+            try:
+                surface.end_session()
+            except Exception:
+                log.exception("region overlay cleanup failed")
 
     def _cancel(self) -> None:
         self._hide_all()
@@ -361,6 +398,11 @@ class RegionCaptureOverlay(_ScreenSurface):
             rect.height(),
         )
         self._hide_all()
-        self.region_selected.emit(global_rect, source._screen)
-        image = source._crop_frozen(frozen, rect) if frozen is not None else source._grab(rect)
-        self.captured.emit(image)
+        try:
+            self.region_selected.emit(global_rect, source._screen)
+            image = source._crop_frozen(frozen, rect) if frozen is not None else source._grab(rect)
+            self.captured.emit(image)
+        except Exception:
+            log.exception("region overlay finish failed")
+            self._hide_all()
+            self.cancelled.emit()
