@@ -57,6 +57,10 @@ package.bat
 - **자매 제품 OFFCUT STUDIO + `https://www.offcut.dev/`(종료 배너 링크)은 리브랜딩 대상 아님.** 종료 광고는 별개 브랜드인 OFFCUT STUDIO를 홍보하므로 그대로 둠. 캡처 앱 본체만 싹싹김치.
 - **영역 선택 overlay는 모니터마다 창을 따로 띄움.** 가상 데스크톱 전체를 한 창으로 덮으면 Qt6가 mouse event 못 받음(BenQ 듀얼모니터 실측). `RegionCaptureOverlay`가 모니터별 `_ScreenSurface`를 관리하고, 선택은 끌기를 시작한 모니터 안에서만(좌표 clamp), 끝/취소는 모든 창을 함께 닫는다. 색 추출·거리 측정은 기존처럼 `active_screen_info()`로 커서 화면 1개만 덮는다.
 - **GIF 변환은 `scale='min(720,iw)':-1`.** 작은 영역은 원본 크기를 유지하고 720보다 넓을 때만 줄인다(예전엔 330×130을 720×284로 확대).
+- **앱 안 업데이트는 매크로·곡분석과 같은 방식(Ed25519 서명 목록).** `publisher_update.py`·`update_controller.py`·`installer_common.iss`·`tools/publisher_sign.py` 는 매크로와 바이트까지 같은 파일이다(고치면 세 앱 모두). 앱별 값은 `update_product.py` 한 곳에만(제품 `SsakSsakCapture`, 저장소 `ssakssak-capture`, 고정 자산 `Setup_SsakKimchiCapture.exe`, exe `싹싹김치 캡처.exe`). `PUBLIC_KEY` 는 비어 있어 지금은 공식 릴리스 페이지 열기만 한다. `cryptography` 는 서명 확인 때만 불러온다(시작 시 import 금지).
+- **설치본 판별은 exe 옆 `unins???.exe`+`.dat` 짝.** 단일 실행 잠금은 `Local\<single_instance.INSTANCE_KEY>` Windows 뮤텍스(시험용 환경변수 `SSAK_CAPTURE_INSTANCE_KEY`)로, 설치 프로그램 `MyAppMutex` 와 같은 이름이어야 `/RELAUNCH` 때 앱 종료를 기다린다.
+- **설치 프로그램은 루트 `installer.iss` 가 `tools/installer.iss` 와 `installer_common.iss` 를 함께 include.** 루트에서 컴파일해야 공용 파일의 상대 경로(LICENSE·assets·dist)가 맞는다. `tools/installer.iss` 는 앱 값/바로가기 보존 규칙/[InstallDelete]/[Icons]/[Registry]/[Code] 만, 공용은 [Setup]/[Code] 를 담당한다(그래서 `TestHarness` 로 공용 [Icons] 를 끈다). `dist/싹싹김치 캡처/keep-list.txt` 는 `tools/package.py` 가 PyInstaller 뒤 만든다.
+- **업데이트 시작 거부 사유:** 녹화 중·GIF 변환 중·녹화 저장 중·스크롤 캡처 중(그 밖의 캡처 작업 포함)에는 시작/설치하지 않고 이유를 토스트로 알린다.
 - **`Signal(Path, ...)`은 안 됨 → `Signal(object, ...)` 써야 함.** Qt는 Path 타입 모름.
 - **`recording.stop()`은 데몬 스레드에서 `proc.wait()` 호출.** 동기 호출하면 UI 326ms 블록 (0.5ms로 600× 개선).
 - **모든 ffmpeg Popen은 반드시 `win_job.assign_pid()` 호출.** 안 하면 부모 강제종료 시 좀비 ffmpeg 남음.
@@ -154,6 +158,8 @@ package.bat
 - **21차** (2026-12-20): **화면 마무리 3건 (미푸시, 로컬 커밋)** — 도크 세로·가로 끝에 접기와 구분선으로 나눈 X(끄기) 단추(툴팁 `싹싹캡처 끄기`, 기존 종료 경로·녹화 확인·종료 배너 그대로), 처음 안내를 제목 `이렇게 쓰면 돼요`·단축키 4개 키 모양·복사/저장 안내·저장 폴더 열기·`끌 때는 도크의 X`·`시작하기`로 축약(겹침 설명은 단축키 설정 창에 추가), 새 사용자 기본 저장 폴더를 Windows 사진 폴더 아래 `싹싹캡처`로(기존 사용자 폴더·파일 불변, 설정 화면 `사진 > 싹싹캡처`). 결과: `C:/Temp/ssak-finish/capture/POLISH.md`.
 - **22차** (2026-12-20): **검토-4 지적 3건 수정 (미푸시, 로컬 커밋)** — 기존 사용자 판단에 `recordings.json` 추가·`os.path.lexists`(끊긴 junction 포함, 오류 시 기존) 사용, 끊긴 예전 captures junction에서 `get_captures_dir`가 예외 없이 그 경로를 돌려주게 함. 사진 폴더는 `KF_FLAG_DONT_VERIFY`로만 읽고 바탕 화면·문서·다운로드 조회 제거, 표시는 resolve 없이 `relative_to`. Inno `[Icons]`의 미리 펼친 경로를 `IsOurShortcutPath`로 넘겨 `ExpandConstant` 한 번만 하게 함. 결과: `C:/Temp/ssak-finish/capture/POLISH.md` 끝.
 - **23차** (2026-12-20): **실제 화면 시험 지적 2건 수정 (미푸시, 로컬 커밋)** — 영역 선택을 모든 모니터 창으로(끌기 시작 모니터에서 캡처·모니터 안 clamp·어느 창에서든 Esc/우클릭 시 전체 닫힘·혼합 DPI/음수 좌표/세로), 녹화 중 `exclude_from_capture` 실패 시 어느 화면이든 녹화 영역과 겹치면 열지 않도록 강화. GIF는 720 초과일 때만 줄임. 결과: `C:/Temp/ssak-finish/capture/MULTI.md`.
+- **23차-2** (2026-12-20): **다중 모니터 재검토 FAIL 3건 수정 (미푸시, 로컬 커밋 `143ad5a`)** — 선택 창 begin/확정 예외·창 닫기·앱 종료에도 모든 창과 프레임을 정리하고 취소 신호; 녹화 중 제외 실패 보조 모니터는 창을 띄우지 않음. `MULTI.md` 끝에 5줄 추가.
+- **24차** (2026-12-20): **앱 안 업데이트 이식 (미푸시, 로컬 커밋)** — 매크로와 같은 `publisher_update.py`·`update_controller.py`·`installer_common.iss`·`tools/publisher_sign.py`, 앱 값 `update_product.py`, 공개키 비움(공식 페이지 열기). 설치판+서명 목록일 때만 "지금 업데이트"; 녹화/GIF 변환/저장/스크롤 캡처 중 거부 사유; 기존 안내 배치·7일 안 보기·버전 건너뛰기·토글 유지. `tools/package.py` 가 keep-list·서명 부품 검사, `requirements.txt` 해시 고정과 라이선스 추가. 결과: `C:/Temp/ssak-finish/capture/UPDATE.md`.
 
 ---
 

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shutil
@@ -21,6 +22,7 @@ from typing import Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_versions
 from ffmpeg_guard import ensure_ffmpeg, verify_ffmpeg
+from make_keep_list import make_keep_list
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +34,7 @@ APP_FOLDER = DIST_ROOT / APP_FOLDER_NAME
 BUNDLED_FFMPEG = APP_FOLDER / "_internal" / "bin" / "ffmpeg.exe"
 README_PATH = APP_FOLDER / "README.txt"
 ZIP_PATH = DIST_ROOT / f"{APP_FOLDER_NAME}.zip"
-ISS_PATH = ROOT / "tools" / "installer.iss"
+ISS_PATH = ROOT / "installer.iss"
 
 _ISCC_CANDIDATES = [
     Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
@@ -115,12 +117,22 @@ def log(msg: str) -> None:
 
 # 배포할 수 없거나(Qt Virtual Keyboard 는 GPL 전용) 쓰지 않는 Qt 부품. build.spec 의 _DROP 이 뺀다.
 BANNED_PARTS = re.compile(r"virtualkeyboard|qt6qml|qt6quick|qt6pdf|^qpdf|opengl32sw", re.I)
+# 앱 안 업데이트의 서명 확인에 필요한 부품. 빠지면 업데이트 확인이 조용히 실패하므로 빌드에서 막는다.
+SIGNATURE_PARTS = {
+    "cryptography(서명 확인)": re.compile(r"(^|/)cryptography/hazmat/bindings/_rust.*\.pyd$"),
+    "_cffi_backend": re.compile(r"(^|/)_cffi_backend.*\.pyd$"),
+}
 
 
 def check_bundle(folder: Path = APP_FOLDER) -> None:
+    names = [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()]
     found = sorted(p.name for p in folder.rglob("*") if p.is_file() and BANNED_PARTS.search(p.name))
     if found:
         raise RuntimeError(f"빼야 할 Qt 부품이 빌드에 들어갔음: {', '.join(found)}")
+    missing = [label for label, pattern in SIGNATURE_PARTS.items()
+               if not any(pattern.search(name) for name in names)]
+    if missing:
+        raise RuntimeError(f"서명 확인 부품이 빌드에 없음: {', '.join(missing)}")
 
 
 def run_pyinstaller() -> None:
@@ -138,6 +150,7 @@ def run_pyinstaller() -> None:
     # 실제로 배포되는 사본을 한 번 더 확인한다.
     verify_ffmpeg(BUNDLED_FFMPEG)
     check_bundle()
+    log(f"wrote {make_keep_list(APP_FOLDER).name}")
     log("pyinstaller done")
 
 
@@ -212,12 +225,19 @@ def zip_bundle() -> None:
     log(f"zip ready: {ZIP_PATH} ({size_mb:.1f} MB)")
 
 
+def _system_powershell() -> str:
+    buf = ctypes.create_unicode_buffer(32768)
+    count = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+    if count <= 0 or count >= len(buf):
+        raise RuntimeError("Windows 시스템 경로를 확인하지 못했습니다")
+    return str(Path(buf.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+
+
 def sign_artifact(artifact: Path) -> None:
     sys.path.insert(0, str(ROOT))
-    from ssakkimchi.ssak_installer import system_powershell
     from ssakkimchi.tokens import APP_PRODUCT_NAME
     from ssakkimchi.version import VERSION
-    subprocess.run([system_powershell(), "-NoProfile", "-NonInteractive", "-File",
+    subprocess.run([_system_powershell(), "-NoProfile", "-NonInteractive", "-File",
                     str(ROOT / "tools" / "sign_release.ps1"), "-Artifact",
                     str(artifact.relative_to(ROOT)), "-Product", APP_PRODUCT_NAME,
                     "-Version", VERSION], cwd=str(ROOT), check=True)

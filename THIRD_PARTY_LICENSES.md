@@ -153,6 +153,14 @@
 
 ---
 
+## 15. cryptography 51.0.1 · cffi 2.1.1 · pycparser 3.12 (앱 안 업데이트의 서명 확인)
+
+- **라이선스**: cryptography `Apache-2.0 OR BSD-3-Clause`(전문: `licenses/CRYPTOGRAPHY-APACHE-2.0.txt`, `licenses/CRYPTOGRAPHY-BSD-3.txt`) · cffi `MIT-0`(`licenses/CFFI-LICENSE.txt`) · pycparser `BSD-3-Clause`(`licenses/PYCPARSER-BSD-3.txt`)
+- **출처**: https://pypi.org/project/cryptography/ · https://pypi.org/project/cffi/ · https://pypi.org/project/pycparser/
+- **용도**: 업데이트 안내에 붙은 게시자의 Ed25519 서명을 확인할 때만 불러옵니다(앱을 켤 때는 불러오지 않습니다). Windows 폴더형 묶음에 들어갑니다.
+
+---
+
 ## LGPL 컴포넌트에 대한 사용자 권리
 
 본 앱은 LGPL 컴포넌트(PySide6, pynput, ffmpeg)를 다음 방식으로 사용합니다:
@@ -162,6 +170,14 @@
 | PySide6 | 동적 import (`.pyd`/`.dll`) | ✅ 사용자가 호환 버전 교체 가능 |
 | pynput | 동적 import | ✅ 사용자가 호환 버전 교체 가능 |
 | FFmpeg | 별도 프로세스 (subprocess) | ✅ 사용자가 `ffmpeg.exe` 교체 가능 |
+
+---
+
+## 요약 표
+
+| 구성요소 | 라이선스 | 포함/사용 방식 |
+|---|---|---|
+| cryptography / cffi / pycparser | Apache-2.0 OR BSD-3-Clause / MIT-0 / BSD-3-Clause | 앱 안 업데이트 서명 확인(Windows 폴더형) |
 
 LGPL 3.0과 GPL 3.0 전문은 설치 폴더의 `licenses/`에 동봉합니다. 온라인 전문:
 - LGPLv3: https://www.gnu.org/licenses/lgpl-3.0.html

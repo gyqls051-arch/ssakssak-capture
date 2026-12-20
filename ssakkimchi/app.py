@@ -20,7 +20,7 @@ from .full_capture import capture_screen_image
 from .actions import action_labels, default_hotkeys
 from .hotkeys import HotkeyManager
 from .hotkey_dialog import HotkeyDialog
-from .paths import update_prefs_path
+from .paths import update_prefs_path, user_root
 from .safe_json import write_text
 from .settings import get_captures_dir, saved_elsewhere
 from .settings_dialog import SettingsDialog
@@ -48,8 +48,9 @@ from .update_check import (
     snooze_update_alerts,
 )
 from .update_bridge import UpdateBridge
-from .update_dialog import build_install_confirm, build_notice
-from .ssak_installer import Client as UpdateClient, Config as UpdateConfig
+from .update_dialog import build_install_confirm, build_notice, build_resume_notice
+import update_product
+from update_controller import UpdateController, in_app_update_available
 
 
 log = get_logger("app")
@@ -58,7 +59,7 @@ from .region_capture import RegionCaptureOverlay
 from .shell_utils import reveal_in_explorer
 from .storage import load_data, prtsc_record, save_data
 from .toast import Toast
-from .tokens import APP_NAME, APP_PRODUCT_NAME, PALETTE_MAX_HISTORY, PANEL_GAP, PANEL_HEIGHT
+from .tokens import APP_NAME, PALETTE_MAX_HISTORY, PANEL_GAP, PANEL_HEIGHT
 from .tray import TrayController
 from .window_capture import WindowCaptureSession
 
@@ -78,10 +79,18 @@ class SsakKimchiApp:
         self._update_bridge = UpdateBridge(self._on_update_result)
         self._update_installing = False
         self._update_info: dict = {}
+        self._last_update_info: dict = {}
         self._capture_pending = False
-        self._update_client = UpdateClient(
-            UpdateConfig("ssakssak-capture", "Setup_SsakKimchiCapture_{version}.exe", "inno", APP_PRODUCT_NAME, "싹싹김치 캡처.exe"),
-            VERSION, self._update_bridge.received.emit)
+        # 앱 안 업데이트: 설치판 + 공개키가 있을 때만 켜진다(update_controller.py). 아니면 지금처럼 공식 릴리스 페이지만 연다.
+        self._update = UpdateController(
+            VERSION, user_root() / "updates" / "publisher",
+            self._update_bridge.called.emit,
+            busy_reason=self._update_busy_reason,
+        )
+        self._update.listener = self._on_update_flow_state
+        self._update.precheck = self._save_for_update
+        self._update_target = ""
+        self._downloading_toast_shown = False
 
         # PrtSc 레지스트리 안전망: 앱 시작 시점의 '원래 값'을 보존해 두고,
         # 종료 시(정상 quit + 비정상 종료 모두) 이 값으로 복원한다.
@@ -181,7 +190,7 @@ class SsakKimchiApp:
             )
         if not self._data["settings"].get("guide_seen"):
             self.show_guide()
-        self._update_client.recover()
+        self._announce_update_outcome()
         # 백그라운드 업데이트 체크 — 결과 dict를 GUI 스레드로 marshal.
         self._check_updates_at_start()
 
@@ -253,9 +262,7 @@ class SsakKimchiApp:
         prefs = load_alert_prefs(update_prefs_path())
         emit = self._update_bridge.received.emit
         if should_auto_check(prefs):
-            check_for_update(
-                VERSION, self.VERSION_INFO_URL, emit, client=self._update_client, prefs=prefs,
-            )
+            check_for_update(VERSION, self.VERSION_INFO_URL, emit, prefs=prefs)
             return
 
         def only_killswitch(result: dict) -> None:
@@ -270,8 +277,7 @@ class SsakKimchiApp:
             self._settings_dialog.set_checking(True)
         emit = self._update_bridge.received.emit
         check_for_update(
-            VERSION, self.VERSION_INFO_URL, lambda d: emit({**d, "manual": True}),
-            client=self._update_client, manual=True,
+            VERSION, self.VERSION_INFO_URL, lambda d: emit({**d, "manual": True}), manual=True,
         )
 
     def open_settings(self) -> None:
@@ -335,6 +341,38 @@ class SsakKimchiApp:
                 or self._color_active or self._preview.isVisible()
                 or getattr(self, "_guide_dialog", None) is not None)
 
+    def _update_busy_reason(self) -> str:
+        """녹화·GIF 변환·저장·스크롤 캡처 중에는 업데이트를 시작하지 않고 이유를 돌려준다."""
+        recorder = getattr(self, "_recorder", None)
+        if recorder is not None:
+            if getattr(recorder, "is_converting", lambda: False)():
+                return "GIF로 바꾸는 중이라 업데이트를 시작하지 않았어요. 변환이 끝난 뒤에 다시 눌러 주세요."
+            if getattr(recorder, "is_saving", lambda: False)():
+                return "녹화를 저장하는 중이라 업데이트를 시작하지 않았어요. 저장이 끝난 뒤에 다시 눌러 주세요."
+            if getattr(recorder, "is_active", lambda: False)():
+                return "녹화 중이라 업데이트를 시작하지 않았어요. 녹화를 멈춘 뒤에 다시 눌러 주세요."
+        if getattr(self, "_scroll_controller", None) is not None:
+            return "스크롤 캡처 중이라 업데이트를 시작하지 않았어요. 캡처가 끝난 뒤에 다시 눌러 주세요."
+        preview = getattr(self, "_preview", None)
+        if (getattr(self, "_ocr_worker", None) is not None or getattr(self, "_capture_pending", False)
+                or getattr(self, "_color_active", False)
+                or (preview is not None and preview.isVisible())
+                or getattr(self, "_guide_dialog", None) is not None):
+            return "다른 작업 중이라 업데이트를 시작하지 않았어요. 작업이 끝난 뒤에 다시 눌러 주세요."
+        return ""
+
+    def _save_for_update(self) -> bool:
+        """설치 프로그램을 띄우기 전에 설정을 저장한다. 저장하지 못하면 False (업데이트를 멈추고 앱을 켜 둔다)."""
+        try:
+            return bool(self._save_data())
+        except OSError:
+            return False
+
+    def _show_update_refused(self, reason: str) -> None:
+        log.warning("update refused: %s", reason)
+        self._last_update_refusal = reason
+        Toast.show_text(reason, duration_ms=4200)
+
     def _on_update_result(self, d: dict) -> None:
         if self._quitting:
             return
@@ -342,61 +380,166 @@ class SsakKimchiApp:
         manual = bool(d.get("manual"))
         if manual and self._settings_dialog is not None:
             self._settings_dialog.set_checking(False)
-        if kind in ("new_version", "force_update", "manual_update"):
-            prefs = load_alert_prefs(update_prefs_path())
-            if should_show_update_alert(d, prefs, manual=manual):
-                log.info("update notice: kind=%s reason=%s", kind, d.get("reason", ""))
-                self._show_update_notice(d)
-        elif manual and kind in ("uptodate", "error"):
-            text = (f"최신 버전({VERSION})을 쓰고 있습니다." if kind == "uptodate"
-                    else str(d.get("message") or "업데이트를 확인하지 못했습니다."))
-            if self._settings_dialog is not None:
-                self._settings_dialog.show_status(text)
-            else:
-                Toast.show_text(text, duration_ms=2600, done=kind == "uptodate")
-        elif kind == "install_ready":
-            if self._update_busy():
-                # 녹화 화면에 창이 찍히지 않게, 받아 둔 업데이트는 그대로 두고 작업이 끝나면 묻는다.
-                QTimer.singleShot(3000, lambda: self._on_update_result(d))
-                return
-            box = build_install_confirm(self._update_info)
-            box.exec()
-            if box.clickedButton() is not box.install_button or self._update_busy():
-                self._update_client.cancel()
-                return
-            self._update_installing = True
-            if not self._update_client.install():
-                self._update_installing = False
-        elif kind == "install_started":
-            self.quit()
-        elif kind in ("install_error", "killswitch"):
-            if kind == "install_error":
-                self._update_installing = False
-            log.info("update notice: kind=%s reason=%s", kind, d.get("reason", ""))
-            self._show_update_notice(d)
-        elif kind == "error":
+        if kind == "error":
             # 시작할 때 자동으로 하는 확인이라 오프라인이면 조용히 넘어간다.
             log.info("update check failed: %s", d.get("reason", ""))
+            if manual:
+                text = str(d.get("message") or "업데이트를 확인하지 못했습니다.")
+                if self._settings_dialog is not None:
+                    self._settings_dialog.show_status(text)
+                else:
+                    Toast.show_text(text, duration_ms=2600)
+            return
+        if kind == "uptodate":
+            if manual:
+                text = f"최신 버전({VERSION})을 쓰고 있습니다."
+                if self._settings_dialog is not None:
+                    self._settings_dialog.show_status(text)
+                else:
+                    Toast.show_text(text, duration_ms=2600, done=True)
+            return
+        if kind == "killswitch":
+            log.info("update notice: kind=killswitch reason=%s", d.get("reason", ""))
+            self._show_update_notice(d)
+            return
+        if kind == "install_error":
+            self._update_installing = False
+            log.info("update notice: kind=install_error reason=%s", d.get("reason", ""))
+            self._show_update_notice(d)
+            return
+        if kind in ("new_version", "force_update", "manual_update"):
+            prefs = load_alert_prefs(update_prefs_path())
+            if not should_show_update_alert(d, prefs, manual=manual):
+                return
+            log.info("update notice: kind=%s reason=%s", kind, d.get("reason", ""))
+            d = dict(d)
+            if not d.get("manual_url") and not d.get("download_url"):
+                d["manual_url"] = f"https://github.com/{update_product.REPOSITORY}/releases/latest"
+            self._update_info = dict(d)
+            self._last_update_info = dict(d)
+            latest = str(d.get("latest") or "").strip()
+            if (kind in ("new_version", "force_update") and latest
+                    and in_app_update_available() and self._update.signed_result(latest) is None):
+                # 서명된 목록이 이 버전을 가리키는지 먼저 조용히 본다. 아니면 처음부터 공식 페이지 안내만 보인다.
+                self._update.probe(latest, lambda r=dict(d): self._on_update_result(r))
+                return
+            in_app = (kind in ("new_version", "force_update")
+                      and self._update.usable_for(latest))
+            self._show_update_notice(d, in_app=in_app)
 
-    def _show_update_notice(self, d: dict) -> None:
+    def _show_update_notice(self, d: dict, in_app: bool = False) -> None:
         """녹화·캡처 화면에 안내 창이 끼어들지 않게 작업이 끝난 뒤 보여 준다."""
         if self._update_busy():
-            QTimer.singleShot(3000, lambda: self._show_update_notice(d))
+            QTimer.singleShot(3000, lambda: self._show_update_notice(d, in_app))
             return
-        box = build_notice(d, VERSION)
+        result = dict(d)
+        if in_app:
+            result["in_app"] = True
+        box = build_notice(result, VERSION)
         box.exec()
         clicked = box.clickedButton()
         if clicked is None or self._quitting:
             return
         if clicked is box.download_button:
-            self._update_info = d
-            self._update_client.begin(d.get("latest", ""), release_tag=d.get("release_tag") or None,
-                                      sha256=d.get("sha256") or None)
-            Toast.show_text("업데이트를 내려받는 중… 준비되면 설치할지 물어봅니다", duration_ms=3000)
+            if in_app:
+                self._begin_update(str(d.get("latest") or ""))
         elif clicked is box.snooze_button:
             self._change_update_prefs(snooze_update_alerts)
         elif clicked is box.skip_button:
             self._change_update_prefs(skip_update_version, d.get("latest"))
+
+    def _begin_update(self, latest: str) -> None:
+        reason = self._update.start(latest)
+        if reason:
+            self._show_update_refused(reason)
+            return
+        self._update_target = latest
+        self._update_installing = False
+        self._downloading_toast_shown = False
+
+    def _show_update_ready(self, info: dict) -> None:
+        if self._update_busy():
+            QTimer.singleShot(3000, lambda: self._show_update_ready(info))
+            return
+        box = build_install_confirm(self._update_info)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is not box.install_button or self._quitting:
+            self._update.cancel()
+            return
+        reason = self._update.confirm_install(minimized=False)
+        if reason:
+            self._show_update_refused(reason)
+            return
+        self._update_installing = True
+
+    def _on_update_flow_state(self, state: str, info: dict) -> None:
+        if self._quitting:
+            return
+        label = f"v{self._update_target}" if self._update_target else "새 버전"
+        if state == "checking":
+            Toast.show_text(f"{label} 업데이트 파일을 확인하는 중…", duration_ms=1800)
+        elif state == "downloading":
+            if not self._downloading_toast_shown:
+                self._downloading_toast_shown = True
+                Toast.show_text(f"{label} 내려받는 중… 준비되면 설치할지 물어봅니다", duration_ms=3000)
+        elif state == "ready":
+            self._downloading_toast_shown = False
+            self._show_update_ready(info)
+        elif state == "installing":
+            self._update_installing = True
+            Toast.show_text("설치 프로그램을 여는 중…", duration_ms=2000)
+        elif state == "handed_off":
+            self._update_installing = True
+            self.quit()
+        elif state == "cancelled":
+            self._downloading_toast_shown = False
+        elif state == "failed":
+            self._update_installing = False
+            self._downloading_toast_shown = False
+            code = str(info.get("code") or "unknown")
+            if code == "changed":
+                self._update.forget_signed()
+                self.check_updates_now()
+                return
+            message = str(info.get("message") or "업데이트를 마치지 못했어요.")
+            log.error("in-app update failed (%s): %s", code, message)
+            manual_url = str(self._last_update_info.get("manual_url")
+                             or self._last_update_info.get("download_url") or "")
+            if not manual_url:
+                manual_url = f"https://github.com/{update_product.REPOSITORY}/releases/latest"
+            self._show_update_notice({"kind": "install_error", "message": message,
+                                      "manual_url": manual_url})
+
+    def _announce_update_outcome(self) -> None:
+        """지난 앱 안 업데이트 시도의 결과를 한 번 알린다(설치판일 때만, 시도 기록이 있을 때만)."""
+        outcome = self._update.announce_outcome()
+        if outcome == "done":
+            Toast.show_text(f"v{VERSION}으로 업데이트했어요 · 설정과 기록은 그대로예요",
+                            duration_ms=4200, done=True)
+        elif outcome == "unfinished":
+            version = self._update.unfinished
+            self._update_target = version
+            self._show_update_resume(version)
+
+    def _show_update_resume(self, version: str) -> None:
+        if self._update_busy():
+            QTimer.singleShot(3000, lambda: self._show_update_resume(version))
+            return
+        manual_url = f"https://github.com/{update_product.REPOSITORY}/releases/latest"
+        box = build_resume_notice(version, manual_url)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is box.resume_button and not self._quitting:
+            self._resume_update()
+
+    def _resume_update(self) -> None:
+        reason = self._update.resume()
+        if reason:
+            self._show_update_refused(reason)
+            return
+        self._update_installing = True
+        self.quit()
 
     def _sync_prtsc_route(self) -> bool:
         """PrtSc를 단축키로 쓰는 동안만 Windows의 PrtSc 연결을 끈다. 실패하면 False."""
@@ -1221,7 +1364,7 @@ class SsakKimchiApp:
         self._quitting = True
         try:
             # 작업이 끝나기를 기다리던 업데이트 파일을 치운다. 설치가 시작됐으면 아무 일도 하지 않는다.
-            self._update_client.cancel()
+            self._update.cancel()
         except Exception:
             log.exception("pending update cleanup failed")
         try:

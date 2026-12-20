@@ -51,7 +51,9 @@ def _product_problems(root: Path) -> list[str]:
     if needle not in (root / name).read_text(encoding="utf-8"):
         found.append(f"{name}: 서명할 때 APP_PRODUCT_NAME 을 쓰지 않음")
     installer = (root / "tools/installer.iss").read_text(encoding="utf-8")
-    if not re.search(r"^VersionInfoProductName=\{?#MyAppName\}", installer, re.M):
+    common = root / "installer_common.iss"
+    installer_text = installer + "\n" + (common.read_text(encoding="utf-8") if common.is_file() else "")
+    if not re.search(r"^VersionInfoProductName=\{?#MyAppName\}", installer_text, re.M):
         found.append("tools/installer.iss: VersionInfoProductName 이 MyAppName 과 연결돼 있지 않음")
     return found
 

@@ -1,64 +1,71 @@
-; 싹싹캡처 Inno Setup 인스톨러
-; tools/package.py 가 자동으로 컴파일.
-; 수동 빌드: "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" tools\installer.iss
+﻿; 싹싹캡처 앱별 값과 섹션. 루트 installer.iss 가 이 파일과 installer_common.iss 를 함께 include 한다.
+; 바로가기 보존 규칙(IsOurShortcut/IsOurShortcutOrMissing), 옛 Qt 부품 정리, AppId, 공개 파일 이름은 그대로 둔다.
+; ※ 한글이 깨지지 않도록 이 파일은 UTF-8(BOM)으로 저장한다.
 
+#ifndef MyAppVersion
+#define MyAppVersion "1.0.9"
+#endif
+; 시험용 설치는 실제 앱과 겹치지 않도록 앱 ID·이름·설치 폴더·바로가기·잠금 이름을 모두 다르게 쓴다.
+; 시험 앱은 SSAK_CAPTURE_INSTANCE_KEY 로 같은 잠금 이름을 쓴다.
+#ifdef TestBuild
+  #define MyAppName "싹싹캡처 시험"
+  #define MyOldAppName "싹싹김치 캡쳐 도구 시험"
+  #define MyFileName "싹싹김치 캡처 시험"
+  #define MyDirName "SsakKimchiCapture-Test"
+  #define MyAppId "{{6A1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D}"
+  #define MyOutputBaseFilename "Setup_SsakKimchiCapture_Test"
+  #define MyAppUserModelID "SsakKimchi.Capture.Test"
+  #define MyAppMutex "Local\SSAKKIMCHI_CAPTURE_SINGLE_INSTANCE_v1_Test"
+  #define MySettingsDirName "SsakSsakCapture-Test"
+#else
 ; 화면에 보이는 이름. 파일 속성의 제품 이름도 이 값과 같아야 한다(tools/check_versions.py).
 #define MyAppName "싹싹캡처"
 ; 1.0.8 설치본이 만든 시작 메뉴 폴더·바로가기 이름. 1.0.7 까지의 이름은 아래 MyFileName 과 같다.
 #define MyOldAppName "싹싹김치 캡쳐 도구"
 ; 설치 폴더, 실행 파일, 자동 실행 등록에 쓰는 예전 이름. 바꾸면 업데이트가 끊기거나 두 벌이 된다.
 #define MyFileName "싹싹김치 캡처"
-#define MyAppVersion "1.0.9"
+#define MyDirName "싹싹김치 캡처"
+; DefaultDirName={userpf}\{#MyFileName}  (공용 installer_common.iss 는 {autopf}\{#MyDirName}; PrivilegesRequired=lowest 라 같은 경로)
+; AppId 는 앱 고유 식별자. 한 번 정한 뒤 바꾸지 않는다(바꾸면 업데이트가 아니라 별도 앱으로 설치된다).
+; AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}
+#define MyAppId "{{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}"
+#define MyOutputBaseFilename "Setup_SsakKimchiCapture_" + MyAppVersion
+#define MyAppUserModelID "SsakKimchi.Capture"
+; 앱 안 업데이트 때 설치 프로그램이 앱 종료를 기다리는 단일 실행 잠금 이름(single_instance.INSTANCE_KEY 앞에 Local\).
+#define MyAppMutex "Local\SSAKKIMCHI_CAPTURE_SINGLE_INSTANCE_v1"
+; 공용 제거 확인 문구에 쓰는 이름. 캡처 설정은 ~/.ssakkimchi 에 있어 이 폴더를 지우지 않는다.
+#define MySettingsDirName "SsakSsakCapture"
+#endif
+
+; VersionInfoProductName={#MyAppName}
 #define MyAppPublisher "싹싹김치"
 #define MyAppURL "https://github.com/gyqls051-arch/ssakssak-capture"
+#define MyRepoURL "https://github.com/gyqls051-arch/ssakssak-capture"
 #define MyAppExeName "싹싹김치 캡처.exe"
-#define SourceDir "..\dist\싹싹김치 캡처"
+#define MyDistDir "싹싹김치 캡처"
+#define SourceDir "dist\싹싹김치 캡처"
+#define MyDataName "기록"
+; 공용 installer_common.iss 의 작업·바로가기·실행 섹션을 끄고 이 앱의 바로가기 보존 규칙을 쓴다.
+#define TestHarness
 
 [Setup]
-AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}
-AppName={#MyAppName}
-AppVersion={#MyAppVersion}
-; 파일 속성의 제품 이름. version_info.txt · ssakkimchi/tokens.py 와 같은 값이어야 한다.
-VersionInfoProductName={#MyAppName}
-VersionInfoDescription={#MyAppName} 설치
-VersionInfoCompany={#MyAppPublisher}
-VersionInfoProductVersion={#MyAppVersion}
-AppPublisher={#MyAppPublisher}
-AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}/issues
-AppUpdatesURL={#MyAppURL}/releases
-DefaultDirName={userpf}\{#MyFileName}
-DefaultGroupName={#MyAppName}
-DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+; 공용 installer_common.iss 에 없는 앱별 설치 화면 값만 둔다.
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir=..\dist
-OutputBaseFilename=Setup_SsakKimchiCapture_{#MyAppVersion}
-Compression=lzma2
-SolidCompression=yes
-WizardStyle=modern
-SetupIconFile=..\assets\brand\app.ico
-WizardImageFile=installer-art\inno-side-*.bmp
-WizardSmallImageFile=installer-art\inno-small-*.bmp
-UninstallDisplayName={#MyAppName}
-UninstallDisplayIcon={app}\{#MyAppExeName}
-; LGPL 의무 충족 + 사용자 라이선스 인지 위해 동의 화면 표시
-LicenseFile=..\LICENSE
-
-[Languages]
-Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+DefaultGroupName={#MyAppName}
+WizardImageFile=tools\installer-art\inno-side-*.bmp
+WizardSmallImageFile=tools\installer-art\inno-small-*.bmp
 
 [Tasks]
 Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 작업:"; Flags: unchecked
 Name: "autostart"; Description: "Windows 시작 시 자동 실행"; GroupDescription: "추가 작업:"; Flags: unchecked
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\{#MyDistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 라이선스/문서 — LGPL 의무 충족 (번들된 ffmpeg, PySide6 등의 라이선스 텍스트 보존)
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
 ; 1.0.8 까지의 설치본이 깐 Qt 부품. 덮어 설치하면 남으므로 파일 하나씩 지운다(Virtual Keyboard 는 GPL 전용).

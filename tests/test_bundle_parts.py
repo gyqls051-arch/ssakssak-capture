@@ -41,6 +41,10 @@ def test_package_stops_when_a_banned_part_is_in_the_build(tmp_path):
     folder = tmp_path / "PySide6"
     folder.mkdir()
     (folder / "Qt6Widgets.dll").write_bytes(b"")
+    crypto = tmp_path / "_internal" / "cryptography" / "hazmat" / "bindings"
+    crypto.mkdir(parents=True)
+    (crypto / "_rust.abi3.pyd").write_bytes(b"")
+    (tmp_path / "_internal" / "_cffi_backend.cp312-win_amd64.pyd").write_bytes(b"")
     package.check_bundle(tmp_path)
     (folder / "Qt6VirtualKeyboard.dll").write_bytes(b"")
     with pytest.raises(RuntimeError, match="Qt6VirtualKeyboard"):
