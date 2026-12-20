@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QRect
@@ -201,20 +203,28 @@ def test_3_pictures_taken_in_the_same_second(monkeypatch, tmp_path):
 
 
 def test_3_picture_never_replaces_a_file(monkeypatch, tmp_path):
-    """이름을 확인한 뒤 저장하기 전에 다른 앱이 같은 이름을 만들어도 덮어쓰지 않는다."""
+    """임시 파일에 쓰는 사이 다른 앱이 같은 최종 이름을 먼저 만들어도 덮어쓰지 않는다."""
     monkeypatch.setattr(capture_storage, "captures_dir", lambda: tmp_path)
-    real, mine = capture_storage.Path.exists, []
+    stamp = "2026-12-20_12-00-00"
+    monkeypatch.setattr(capture_storage, "datetime",
+                        SimpleNamespace(now=lambda: SimpleNamespace(strftime=lambda _fmt: stamp)))
+    tails = (f"{n:06x}" + "0" * 26 for n in range(1, 10))
+    monkeypatch.setattr(capture_storage, "uuid",
+                        SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=next(tails))))
+    mine = tmp_path / f"{stamp}_region_000001.png"
 
-    def exists(self):
-        answer = real(self)
-        if self.suffix == ".png" and not answer and not mine:
-            self.write_bytes(b"mine")
-            mine.append(self)
-        return answer
+    class OtherAppWins:
+        def isNull(self):
+            return False
 
-    monkeypatch.setattr(capture_storage.Path, "exists", exists)
-    capture_storage.save_image(image(), "region")
-    assert all(p.read_bytes() == b"mine" for p in mine)
+        def save(self, path, _fmt):
+            Path(path).write_bytes(b"png")
+            mine.write_bytes(b"mine")
+            return True
+
+    path = capture_storage.save_image(OtherAppWins(), "region")
+    assert mine.read_bytes() == b"mine"
+    assert path is not None and path != mine and path.read_bytes() == b"png"
 
 
 # --- 4. 깨진 기록 ---
