@@ -278,8 +278,8 @@ def test_nothing_internal_is_packed():
 
 @pytest.fixture
 def sources(tmp_path):
-    for name in ("ssakkimchi/version.py", "ssakkimchi/tokens.py", "tools/installer.iss", "tools/package.py",
-                 "version_info.txt", "version.json", ".github/workflows/release.yml"):
+    for name in ("ssakkimchi/version.py", "ssakkimchi/tokens.py", "tools/installer.iss", "installer_common.iss",
+                 "tools/package.py", "version_info.txt", "version.json", ".github/workflows/release.yml"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, tmp_path / name)
 

@@ -4,39 +4,55 @@ import pytest
 from PySide6.QtWidgets import QMessageBox
 
 from ssakkimchi import app as app_module
-from ssakkimchi import ssak_installer, update_check, update_dialog
+from ssakkimchi import update_check, update_dialog
 from ssakkimchi.app import SsakKimchiApp
 
 URL = "https://github.com/gyqls051-arch/ssakssak-capture/releases/latest"
-CONFIG = ssak_installer.Config("ssakssak-capture", "Setup_SsakKimchiCapture_{version}.exe", "inno",
-                               "싹싹캡처", "싹싹김치 캡처.exe")
 
 
-class FakeClient:
+class FakeController:
     def __init__(self):
         self.calls = []
+        self.probes = []
+        self._signed = {}
+        self._session = None
 
-    def begin(self, version, **kwargs):
-        self.calls.append(("begin", version, kwargs))
-        return True
+    def signed_result(self, latest):
+        return self._signed.get(latest)
 
-    def install(self):
-        self.calls.append(("install",))
-        return True
+    def usable_for(self, latest):
+        return self._signed.get(latest) is True
+
+    def probe(self, latest, then):
+        self.probes.append((latest, then))
+
+    def start(self, latest):
+        self.calls.append(("start", latest))
+        return ""
 
     def cancel(self):
         self.calls.append(("cancel",))
+
+    def confirm_install(self, minimized=False):
+        self.calls.append(("confirm_install", minimized))
+        return ""
 
 
 @pytest.fixture
 def app(monkeypatch):
     item = SsakKimchiApp.__new__(SsakKimchiApp)  # 단축키·레지스트리·트레이를 건드리지 않는다.
-    item._dock = SimpleNamespace(open_captures_dir=lambda: None)
-    item._update_client = FakeClient()
+    item._dock = SimpleNamespace(open_captures_dir=lambda: None, hide_all=lambda: None)
+    item._update = FakeController()
     item._update_installing = False
     item._update_info = {}
+    item._last_update_info = {}
+    item._settings_dialog = None
+    item._guide_dialog = None
+    item._quitting = False
+    item._shared_region_overlay = SimpleNamespace(dismiss=lambda: None)
     item.busy = False
     monkeypatch.setattr(SsakKimchiApp, "_update_busy", lambda self: self.busy)
+    monkeypatch.setattr(app_module, "in_app_update_available", lambda: False)
     return item
 
 
@@ -59,37 +75,22 @@ def prefs_path(monkeypatch, tmp_path):
 def test_nothing_is_downloaded_without_a_click(app, shown, kind):
     app._on_update_result({"kind": kind, "latest": "1.0.8", "release_notes": "녹화 수정"})
     box, = shown
-    assert app._update_client.calls == []
+    assert app._update.calls == []
+    assert box.download_button is None and box.open_button is not None
     assert f"{app_module.VERSION} → 새 버전 1.0.8" in box.informativeText()
     assert "녹화 수정" in box.informativeText()
 
 
-@pytest.mark.parametrize("kind", ["new_version", "force_update"])
-def test_metadata_is_passed_to_begin(app, shown, monkeypatch, kind):
-    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self.download_button)
-    app._on_update_result({"kind": kind, "latest": "1.0.6", "release_tag": "v1.0.6", "sha256": "a" * 64})
-    app._on_update_result({"kind": kind, "latest": "1.0.6", "release_tag": "v1.0.6", "sha256": ""})
-    assert app._update_client.calls == [
-        ("begin", "1.0.6", {"release_tag": "v1.0.6", "sha256": "a" * 64}),
-        ("begin", "1.0.6", {"release_tag": "v1.0.6", "sha256": None})]
-
-
-@pytest.mark.parametrize("reason", list(ssak_installer._MESSAGES))
-@pytest.mark.parametrize("kind", ["manual_update", "install_error"])
-def test_every_reason_shows_cause_and_official_page(app, shown, monkeypatch, kind, reason):
+def test_manual_update_shows_cause_and_official_page(app, shown, monkeypatch):
     opened = []
     monkeypatch.setattr(update_dialog.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
-    app._update_installing = True
-    info = ssak_installer.manual_update_info("ssakssak-capture", reason)
-    app._on_update_result({"kind": kind, "latest": "1.0.6", **info})
+    app._on_update_result({"kind": "manual_update", "latest": "1.0.6", "message": "직접 받아 주세요", "manual_url": URL})
     box, = shown
-    assert info["message"] in box.informativeText()
-    assert "계속 사용할 수 있습니다" not in box.informativeText()
+    assert "직접 받아 주세요" in box.informativeText()
     assert box.open_button.text() == "공식 릴리스 페이지 열기"
-    assert opened == [] and app._update_client.calls == []
+    assert opened == [] and app._update.calls == []
     box.open_button.click()
     assert opened == [URL]
-    assert app._update_installing is (kind == "manual_update")
 
 
 @pytest.mark.parametrize("url", ["", None, "https://example.com/releases/latest",
@@ -105,6 +106,7 @@ def test_required_update_and_notes_are_shown():
                                       "message": "m", "release_notes": "녹화 수정", "manual_url": URL})
     assert "1.0.6" in box.text() and "지원이 종료" in box.text()
     assert "녹화 수정" in box.informativeText()
+    assert box.snooze_button is None and box.skip_button is None
 
 
 def test_killswitch_is_shown_and_network_error_is_quiet(app, shown):
@@ -126,60 +128,18 @@ def test_notice_waits_until_recording_ends(app, shown, monkeypatch):
     assert len(shown) == 1
 
 
-def test_ready_update_waits_until_recording_ends(app, shown, monkeypatch):
-    later = []
-    monkeypatch.setattr(app_module.QTimer, "singleShot", lambda _ms, call: later.append(call))
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: pytest.fail("modal during recording"))
-    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self.install_button)
-    app.busy = True
-    app._on_update_result({"kind": "install_ready"})
-    later.pop()()
-    assert shown == [] and len(later) == 1 and app._update_client.calls == []
-    app.busy = False
-    later.pop()()
-    assert len(shown) == 1 and later == []
-    assert app._update_client.calls == [("install",)]
-
-
 def test_quit_discards_waiting_update_without_modal(app, shown, monkeypatch):
-    later = []
-    monkeypatch.setattr(app_module.QTimer, "singleShot", lambda _ms, call: later.append(call))
+    monkeypatch.setattr(SsakKimchiApp, "_recording_lets_quit", lambda self: True)
     monkeypatch.setattr(app_module.QApplication, "quit", lambda: None)
     for name in ("_restore_prtsc_on_exit", "_detach_ocr_worker", "_show_exit_ad"):
         monkeypatch.setattr(SsakKimchiApp, name, lambda self: None)
     app._hotkeys = SimpleNamespace(stop=lambda: None)
-    app._recorder = SimpleNamespace(is_active=lambda: False, cancel=lambda: None)
+    app._recorder = SimpleNamespace(cancel=lambda: None)
     app._tray = SimpleNamespace(hide=lambda: None)
-    app.busy = True
-    app._on_update_result({"kind": "install_ready"})
+    app._record_pill = SimpleNamespace(hide_pill=lambda: None)
+    app._scroll_controller = None
     app.quit()
-    app.busy = False
-    later.pop()()
-    assert shown == [] and app._update_client.calls == [("cancel",)]
-
-
-@pytest.mark.parametrize("accept,expected", [(True, ("install",)), (False, ("cancel",))])
-def test_install_needs_explicit_choice(app, monkeypatch, accept, expected):
-    monkeypatch.setattr(QMessageBox, "exec", lambda self: None)
-    monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: self.install_button if accept else None)
-    app._on_update_result({"kind": "install_ready"})
-    assert app._update_client.calls == [expected]
-    assert app._update_installing is accept
-
-
-def test_unsigned_app_gets_manual_update_without_download(monkeypatch, tmp_path):
-    target = tmp_path / "싹싹김치 캡처.exe"
-    target.write_bytes(b"MZ")
-    monkeypatch.setattr(ssak_installer.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(ssak_installer.sys, "executable", str(target))
-    monkeypatch.setattr(ssak_installer, "inspect_signature", lambda _p: {"status": "NotSigned"})
-    monkeypatch.setattr(ssak_installer, "open_remote", lambda _u: pytest.fail("downloaded"))
-    monkeypatch.setattr(update_check, "fetch_version_json", lambda *a, **k: {"latest_version": "1.0.6"})
-    results = []
-    client = ssak_installer.Client(CONFIG, "1.0.5", results.append)
-    update_check.check_for_update("1.0.5", SsakKimchiApp.VERSION_INFO_URL, results.append, client=client).join(10)
-    result, = results
-    assert (result["kind"], result["reason"], result["manual_url"]) == ("manual_update", "unsigned_current", URL)
+    assert shown == [] and app._update.calls == [("cancel",)]
 
 
 NEW = {"kind": "new_version", "latest": "1.0.8", "release_tag": "v1.0.8"}
@@ -235,8 +195,6 @@ def network(monkeypatch, app, prefs_path):
 
     monkeypatch.setattr(update_check, "fetch_version_json", fetch)
     monkeypatch.setattr(app_module, "check_for_update", check)
-    app._update_client.config = CONFIG
-    app._update_client.preflight = lambda: None
     app._update_bridge = SimpleNamespace(received=SimpleNamespace(emit=state.results.append))
     return state
 
@@ -253,7 +211,6 @@ def test_start_check_is_on_by_default(app, network):
 ])
 def test_switched_off_reads_once_for_killswitch_only(app, network, prefs_path, data, kinds):
     update_check.set_auto_check_enabled(prefs_path, False)
-    app._update_client.preflight = lambda: pytest.fail("update work while switched off")
     network.data = data
     app._check_updates_at_start()
     assert network.requests == 1

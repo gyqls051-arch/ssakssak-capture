@@ -229,19 +229,27 @@ def test_font_is_bundled_with_its_license(qapp):
 
 
 def test_names_change_but_update_identity_does_not(launch):  # noqa: F811
+    import update_product
+    from ssakkimchi.version import VERSION
     info = (ROOT / "version_info.txt").read_text(encoding="utf-8")
     setup = (ROOT / "tools/installer.iss").read_text(encoding="utf-8")
-    config = launch()._update_client.config
-    assert f"'ProductName','{config.product}'" in info and config.product == APP_NAME
-    assert "VersionInfoProductName={#MyAppName}" in setup
+    common = (ROOT / "installer_common.iss").read_text(encoding="utf-8")
+    root_iss = (ROOT / "installer.iss").read_text(encoding="utf-8")
+    app = launch()
+    assert app._update.current == VERSION and not hasattr(app, "_update_client")
+    assert f"'ProductName','{APP_NAME}'" in info and update_product.PRODUCT == "SsakSsakCapture"
+    assert "VersionInfoProductName={#MyAppName}" in common
+    assert '#include "installer_common.iss"' in root_iss
     assert f"'FileDescription','{APP_NAME}'" in info and "041204B0" in info
-    assert f'#define MyAppName "{APP_NAME}"' in setup and f'#define MyAppExeName "{config.target_name}"' in setup
-    assert "AppId={{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}" in setup
-    assert '#define MyFileName "싹싹김치 캡처"' in setup and r"DefaultDirName={userpf}\{#MyFileName}" in setup
+    assert f'#define MyAppName "{APP_NAME}"' in setup
+    assert f'#define MyAppExeName "{update_product.EXE_NAME}"' in setup
+    assert '#define MyAppId "{{B7A4F5E2-9C2D-4B1A-8E3F-1F2A3B4C5D6E}"' in setup
+    assert '#define MyFileName "싹싹김치 캡처"' in setup and '#define MyDirName "싹싹김치 캡처"' in setup
+    assert r"DefaultDirName={autopf}\{#MyDirName}" in common
     assert 'ValueName: "{#MyFileName}"' in setup
     # 시작 메뉴에는 폴더 없이 바로가기 하나만 둔다(예전의 싹싹캡처\싹싹캡처 이중 폴더 없음).
     icons = setup.split("[Icons]")[1].split("[Registry]")[0]
-    assert 'Name: "{autoprograms}\\{#MyAppName}"' in icons and "{group}" not in icons
+    assert 'Name: "{autoprograms}\{#MyAppName}"' in icons and "{group}" not in icons
     assert "제거" not in icons
     assert re.findall(r'AppUserModelID: "([^"]+)"', setup) == [APP_USER_MODEL_ID] * 2
     # 옛 바로가기는 이 앱을 가리킬 때만 지우고, 옛 폴더는 비었을 때만 지운다.
