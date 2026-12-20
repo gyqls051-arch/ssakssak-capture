@@ -249,6 +249,11 @@ def test_names_change_but_update_identity_does_not(launch):  # noqa: F811
     lines = [line for line in deletes.splitlines() if line.startswith("Type:")]
     links = [line for line in lines if ".lnk" in line]
     assert len(links) == 10 and all("Check: IsOurShortcut(" in line for line in links)
+    desktop_deletes = [line for line in links if "{userdesktop}" in line]
+    assert len(desktop_deletes) == 2 and all("Tasks: desktopicon" in line for line in desktop_deletes)
     dirs = [line for line in lines if line.startswith("Type: dirifempty;")]
     assert len(dirs) == 3 and all("{app}" not in line for line in dirs)
+    icon_lines = [line for line in icons.splitlines() if line.startswith("Name:")]
+    assert len(icon_lines) == 2 and all("Check: IsOurShortcutOrMissing(" in line for line in icon_lines)
+    assert "function IsOurShortcutOrMissing(" in setup
     assert "function IsOurShortcut(" in setup and "IsUntouchedShortcut" not in setup

@@ -87,13 +87,13 @@ Type: files; Name: "{autoprograms}\{#MyOldAppName}\{#MyOldAppName}.lnk"; Check: 
 Type: files; Name: "{autoprograms}\{#MyOldAppName}\제거.lnk"; Check: IsOurShortcut('{autoprograms}\{#MyOldAppName}\제거.lnk')
 Type: dirifempty; Name: "{autoprograms}\{#MyOldAppName}"
 ; 옛 이름의 바탕화면 바로가기도 이 앱을 가리킬 때만 지운다.
-Type: files; Name: "{userdesktop}\{#MyFileName}.lnk"; Check: IsOurShortcut('{userdesktop}\{#MyFileName}.lnk')
-Type: files; Name: "{userdesktop}\{#MyOldAppName}.lnk"; Check: IsOurShortcut('{userdesktop}\{#MyOldAppName}.lnk')
+Type: files; Name: "{userdesktop}\{#MyFileName}.lnk"; Check: IsOurShortcut('{userdesktop}\{#MyFileName}.lnk'); Tasks: desktopicon
+Type: files; Name: "{userdesktop}\{#MyOldAppName}.lnk"; Check: IsOurShortcut('{userdesktop}\{#MyOldAppName}.lnk'); Tasks: desktopicon
 
 [Icons]
 ; 시작 메뉴에는 폴더 없이 바로가기 하나만 둔다.
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"
-Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Check: IsOurShortcutOrMissing(ExpandConstant('{autoprograms}\{#MyAppName}.lnk'))
+Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "SsakKimchi.Capture"; Tasks: desktopicon; Check: IsOurShortcutOrMissing(ExpandConstant('{userdesktop}\{#MyAppName}.lnk'))
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyFileName}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
@@ -129,6 +129,11 @@ begin
   except
     Log('바로가기를 읽지 못해 남깁니다: ' + Path);
   end;
+end;
+
+function IsOurShortcutOrMissing(Link: String): Boolean;
+begin
+  Result := (not FileExists(Link)) or IsOurShortcut(Link);
 end;
 
 [Run]
