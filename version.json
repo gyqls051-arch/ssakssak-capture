@@ -5,5 +5,6 @@
   "killswitch_message": "",
   "download_url": "https://github.com/gyqls051-arch/ssakssak-capture/releases/tag/v1.0.11",
   "release_notes": "이전 설치판에서 업데이트할 때 사용자 파일을 보존하는 절차를 보강하고, 동봉 라이브러리의 대응 소스 다운로드를 제공합니다.",
-  "release_tag": "v1.0.11"
+  "release_tag": "v1.0.11",
+  "sha256": "df0249da6ba9111a79201d3f81364c691188c651db65556f23bc4d249af9cd09"
 }
