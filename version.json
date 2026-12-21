@@ -1,10 +1,9 @@
 {
-  "latest_version": "1.0.9",
+  "latest_version": "1.0.11",
   "min_supported_version": "1.0.0",
   "killswitch": false,
   "killswitch_message": "",
-  "download_url": "https://github.com/gyqls051-arch/ssakssak-capture/releases/latest",
-  "release_notes": "화면에 보이는 이름이 싹싹캡처가 되었고, 배포에 넣으면 안 되는 부품(Qt Virtual Keyboard)과 쓰지 않는 Qt 부품을 뺐습니다. 캡처와 녹화 기능은 그대로입니다.",
-  "release_tag": "v1.0.9",
-  "sha256": "91a718138f608ea0d1c86bf83d039a25b66e7b2a08ad25753529d95807d64afe"
+  "download_url": "https://github.com/gyqls051-arch/ssakssak-capture/releases/tag/v1.0.11",
+  "release_notes": "이전 설치판에서 업데이트할 때 사용자 파일을 보존하는 절차를 보강하고, 동봉 라이브러리의 대응 소스 다운로드를 제공합니다.",
+  "release_tag": "v1.0.11"
 }

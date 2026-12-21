@@ -22,12 +22,14 @@
 - **라이선스**: LGPL-3.0-only (공급자 표기 `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only` 중 LGPL-3.0 선택). 별도의 Qt 예외 조항은 적용하지 않습니다.
 - **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt`
 - **저작권**: Copyright (C) The Qt Company Ltd. and other contributors
-- **소스 (이 배포본과 같은 버전)**:
-  - PySide6 · shiboken6: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.1-src/pyside-setup-everywhere-src-6.11.1.tar.xz
-  - Qt Base: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtbase-everywhere-src-6.11.1.tar.xz
-  - Qt SVG: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtsvg-everywhere-src-6.11.1.tar.xz
-  - Qt Image Formats: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qtimageformats-everywhere-src-6.11.1.tar.xz
-  - Qt Translations: https://download.qt.io/official_releases/qt/6.11/6.11.1/submodules/qttranslations-everywhere-src-6.11.1.tar.xz
+- **대응 소스**는 배포자 관리 미러에서 무료로 받을 수 있습니다(LGPLv3가 참조하는 GPLv3 제6조 (d)).
+  - [PySide6 · shiboken6](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/pyside-setup-everywhere-src-6.11.1.tar.xz) — SHA-256 `6ffd9835bb0dd2c56f061d62f1616bb1707cfc0202b80e3165d6be087f3965e2`
+  - [Qt Base](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/qtbase-everywhere-src-6.11.1.tar.xz) — SHA-256 `d9594a31228aa23ad6b531719a29b45f0f3989fe6c136d45767ea179f233c1ac`
+  - [Qt SVG](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/qtsvg-everywhere-src-6.11.1.tar.xz) — SHA-256 `7f3cf02f4824bf03c2c5859ea6db173bf1482a1daf24e6cdf7bc78cfa26a8a94`
+  - [Qt Image Formats](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/qtimageformats-everywhere-src-6.11.1.tar.xz) — SHA-256 `b2bf6c6845ac175ed7f819145483ba4676f617aaa6a5012c8efee63c8bbac413`
+  - [Qt Translations](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/qttranslations-everywhere-src-6.11.1.tar.xz) — SHA-256 `37c02c81206594c7bb4edca85ac93e8e55a9836b70c960fde6cb0f8623ec5677`
+  - [원본 출처와 소스 제공 안내](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/SOURCES-README.md) · [SHA256SUMS.txt](https://github.com/gyqls051-arch/ssakssak-capture/releases/download/sources-qt-6.11.1/SHA256SUMS.txt)
+- 소스 다운로드에 문제가 있으면 [배포자에게 사본을 요청할 수 있습니다](https://github.com/gyqls051-arch/ssakssak-capture/issues).
 - **출처**: https://www.qt.io/qt-for-python
 - **버전**: 6.11.1
 - **사용 방식**: PyInstaller가 PySide6 동적 라이브러리(.pyd/.dll)를 번들. 본 앱은 PySide6를 동적으로 import하여 사용 (정적 링크 없음). LGPLv3 의무 사항 준수.
@@ -98,12 +100,14 @@
 
 - **라이선스**: **LGPL-3.0-or-later**. FFmpeg 원본은 LGPL-2.1-or-later이지만 이 빌드는 `--enable-version3`로 만들어져 배포 파일에는 LGPL 3.0 이상이 적용됩니다(`ffmpeg -L` 출력과 같음).
 - **전문**: 동봉된 `licenses/LGPL-3.0.txt`, `licenses/GPL-3.0.txt` (LGPL 3.0이 GPL 3.0 조항을 참조)
-- **버전**: `n9.1-7-gb19b76de55`
-- **배포 파일**: [FFmpeg-Builds `autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45)의 `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip`
-  - ZIP SHA-256: `b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536`
-  - `ffmpeg.exe` SHA-256: `4924d3c588793824472614caa2f081bdf59c76bcec7fd9f2943b5a70858f6722`
-- **대응 소스**: https://github.com/FFmpeg/FFmpeg/commit/b19b76de55
-- **빌드 스크립트**: https://github.com/FFmpeg-Builds/FFmpeg-Builds
+- **버전**은 `n9.1-36-g6a99270c64`입니다. [업스트림 빌드](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-12-15-12-47)의 [고정 ZIP](https://github.com/gyqls051-arch/ssakssak-downloader/releases/download/ffmpeg-mirror-n9.1-20261215/ffmpeg-n9.1-36-g6a99270c64-win64-lgpl-9.1.zip)을 사용합니다.
+  - ZIP SHA-256 — `2dadbe8959a1f8cef4db6479f626a0845593c41b3904e94a06bc775ca3d38b2d`
+  - `ffmpeg.exe` SHA-256 — `c70380f5d1423eff997a1a3a7e7776624fb2e6d4a169d7acc4652e27bdb3c86e`
+- **대응 소스**는 두 파일을 함께 받으세요(LGPLv3가 참조하는 GPLv3 제6조 (d)). [FFmpeg 코어](https://github.com/FFmpeg/FFmpeg/commit/6a99270c64693cc15df80e2fc8ce6b1628a954b5), 고정 빌드 스크립트, 의존성 소스 및 패치를 포함합니다.
+  - [소스 1/2](https://github.com/gyqls051-arch/ssakssak-downloader/releases/download/ffmpeg-mirror-n9.1-20261215/ffmpeg-n9.1-36-g6a99270c64-win64-lgpl-sources-1of2.tar) — SHA-256 `dac23b682d8f98bb35e758785c072abf646b528f4c1a0323854c9af65751e9ab`
+  - [소스 2/2](https://github.com/gyqls051-arch/ssakssak-downloader/releases/download/ffmpeg-mirror-n9.1-20261215/ffmpeg-n9.1-36-g6a99270c64-win64-lgpl-sources-2of2.tar) — SHA-256 `bc89e086c5a811bf4350863e8bb01c6cbbd6934b7abf1a51b9c2067c15c80e6d`
+  - [재빌드 안내](https://github.com/gyqls051-arch/ssakssak-downloader/releases/download/ffmpeg-mirror-n9.1-20261215/README-SOURCES.txt) · [SHA256SUMS.txt](https://github.com/gyqls051-arch/ssakssak-downloader/releases/download/ffmpeg-mirror-n9.1-20261215/SHA256SUMS.txt)
+  - 다운로드에 문제가 있으면 [배포자에게 소스 사본을 요청할 수 있습니다](https://github.com/gyqls051-arch/ssakssak-capture/issues).
 - **공식 사이트**: https://ffmpeg.org/
 - **사용 방식**: `ffmpeg.exe`를 별도 프로세스로 실행합니다. 앱에 링크하지 않습니다.
 - **사용자 권리**: 설치 폴더의 `_internal/bin/ffmpeg.exe`를 직접 빌드한 호환 파일로 교체할 수 있습니다.

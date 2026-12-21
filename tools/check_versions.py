@@ -1,15 +1,16 @@
 """버전을 올릴 때 바꿔야 하는 곳이 서로 맞는지 본다. 하나라도 빠지면 이유를 말하고 실패한다.
 
   python tools/check_versions.py                        소스 세 곳이 같은지. version.json이 앞서 있지 않은지
-  python tools/check_versions.py --tag v1.2.3           거기에 태그까지 같은지
+  python tools/check_versions.py --tag v1.2.3           거기에 태그까지 같은지. 해당 버전의 배포 전 해시는 생략 가능
   python tools/check_versions.py --published <설치 파일>  version.json이 이 버전과 이 파일의 해시를 가리키는지
 
-version.json은 이미 공개된 앱이 읽는다. 공개하기 전에는 예전 버전을 가리키는 것이 맞다. 순서는 docs/release.md.
+version.json은 이미 공개된 앱이 읽는다. 배포 전 메타데이터는 로컬 후보에만 둔다. 순서는 docs/release.md.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -58,7 +59,12 @@ def _product_problems(root: Path) -> list[str]:
     return found
 
 
-def problems(root: Path = ROOT, tag: str = "", setup: Path | None = None) -> list[str]:
+def problems(root: Path = ROOT, tag: str | None = None, setup: Path | None = None) -> list[str]:
+    # package.py는 같은 GitHub 릴리스 태그 작업에서 별도의 인자 없이 이 검사를 호출한다.
+    if tag is None and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push":
+        ref = os.environ.get("GITHUB_REF", "")
+        if ref.startswith("refs/tags/"):
+            tag = ref.removeprefix("refs/tags/")
     found, version = [], ""
     for name, pattern, count in PLACES:
         text = (root / name).read_text(encoding="utf-8")
@@ -79,7 +85,8 @@ def problems(root: Path = ROOT, tag: str = "", setup: Path | None = None) -> lis
         return found + [f"version.json: latest_version 이 이상함: {latest!r}"]
     if data.get("release_tag") != f"v{latest}":
         found.append(f"version.json: release_tag {data.get('release_tag')} 인데 latest_version 은 {latest}")
-    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+    prepublication = setup is None and tag == f"v{version}" and latest == version and "sha256" not in data
+    if not prepublication and not re.fullmatch(r"[0-9a-f]{64}", digest):
         found.append("version.json: sha256 이 64자리 소문자 해시가 아님")
     if _key(latest) > _key(version):
         found.append(f"version.json: {latest} 이 소스 {version} 보다 앞섬")
@@ -98,7 +105,7 @@ def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     options = dict(zip(argv[::2], argv[1::2]))
-    if len(argv) % 2 or set(options) - {"--tag", "--published"}:
+    if len(argv) % 2 or set(options) - {"--tag", "--published"} or any(not value for value in options.values()):
         print(__doc__)
         return 2
     setup = options.get("--published")
