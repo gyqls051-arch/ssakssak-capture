@@ -20,6 +20,7 @@ MAX_ZIP_BYTES = 400 * 1024 * 1024
 LICENSE_ID = "LGPL-3.0-or-later"
 FORBIDDEN_FLAGS = ("--enable-gpl", "--enable-nonfree", "--enable-libx264", "--enable-libx265")
 FORBIDDEN_ENCODERS = ("libx264", "libx265")
+APPROVED_MIRROR = ("gyqls051-arch/ssakssak-downloader", "ffmpeg-mirror-n9.1-20261215")
 
 
 class FfmpegError(RuntimeError):
@@ -28,12 +29,17 @@ class FfmpegError(RuntimeError):
 
 def load_manifest(path: Path = MANIFEST_PATH) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
+    repository = data.get("repository")
     tag, asset = data.get("releaseTag", ""), data.get("assetName", "")
-    if not re.fullmatch(r"autobuild-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}", tag):
-        raise FfmpegError(f"날짜로 고정된 릴리스 태그가 아닙니다: {tag!r}")
+    upstream = (
+        repository == "FFmpeg-Builds/FFmpeg-Builds"
+        and re.fullmatch(r"autobuild-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}", tag)
+    )
+    if not upstream and (repository, tag) != APPROVED_MIRROR:
+        raise FfmpegError(f"승인된 미러나 날짜로 고정된 업스트림 태그가 아닙니다: {tag!r}")
     if "-win64-lgpl" not in asset or not asset.endswith(".zip"):
         raise FfmpegError(f"LGPL win64 자산이 아닙니다: {asset!r}")
-    expected = f"https://github.com/{data.get('repository')}/releases/download/{tag}/{asset}"
+    expected = f"https://github.com/{repository}/releases/download/{tag}/{asset}"
     if data.get("downloadUrl") != expected:
         raise FfmpegError("downloadUrl이 저장소·태그·자산명과 맞지 않습니다.")
     if data.get("license") != LICENSE_ID:

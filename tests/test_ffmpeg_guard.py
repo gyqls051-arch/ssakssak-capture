@@ -74,6 +74,27 @@ def test_unpinned_manifest_stops(tmp_path, key, value):
         guard.load_manifest(path)
 
 
+@pytest.mark.parametrize("repository,tag,accepted", [
+    ("FFmpeg-Builds/FFmpeg-Builds", "autobuild-2026-12-15-12-47", True),
+    ("gyqls051-arch/ssakssak-downloader", "ffmpeg-mirror-n9.1-20261215", True),
+    ("other/ssakssak-downloader", "ffmpeg-mirror-n9.1-20261215", False),
+    ("gyqls051-arch/ssakssak-downloader", "ffmpeg-mirror-n9.1-20261216", False),
+    ("gyqls051-arch/ssakssak-downloader", "autobuild-2026-12-15-12-47", False),
+])
+def test_release_source_is_approved_even_when_url_is_consistent(tmp_path, repository, tag, accepted):
+    data = guard.load_manifest()
+    asset = data["assetName"]
+    url = f"https://github.com/{repository}/releases/download/{tag}/{asset}"
+    data.update(repository=repository, releaseTag=tag, downloadUrl=url)
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    if accepted:
+        assert guard.load_manifest(path) == data
+    else:
+        with pytest.raises(guard.FfmpegError):
+            guard.load_manifest(path)
+
+
 def test_hash_mismatch_never_executes_file(tmp_path, monkeypatch):
     path = tmp_path / "ffmpeg.exe"
     path.write_bytes(b"MZ tampered")

@@ -11,6 +11,7 @@ import pytest
 
 import ffmpeg_guard as guard
 from conftest import ROOT
+from ssakkimchi.version import VERSION
 from test_ffmpeg_guard import ENCODERS, LGPL, NOTICE
 
 GOOD = b"MZ good"
@@ -36,13 +37,15 @@ def package(tmp_path, monkeypatch):
     module.iscc = []
 
     def run(cmd, **_kwargs):
-        from ssakkimchi.version import VERSION
         module.iscc.append(cmd)
         (tmp_path / f"Setup_SsakKimchiCapture_{VERSION}.exe").write_bytes(b"MZ setup")
         return SimpleNamespace(returncode=0, stdout="")
 
     module.subprocess = SimpleNamespace(run=run, PIPE=-1, STDOUT=-2)
     module._find_iscc = lambda: ROOT / "ISCC.exe"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", f"refs/tags/v{VERSION}")
     monkeypatch.setattr(module.sys, "argv", ["package.py", "--bundle-only"])
     return module
 

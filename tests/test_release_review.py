@@ -302,11 +302,38 @@ EVERY_PLACE = [("ssakkimchi/version.py", VERSION, "9.9.9"), ("tools/installer.is
 
 
 def test_this_source_is_consistent():
-    assert check_versions.problems() == []
+    assert check_versions.problems(tag=f"v{VERSION}") == []
+
+
+def test_draft_without_hash_is_only_valid_for_its_own_tag(sources, monkeypatch):
+    tag = f"v{VERSION}"
+    path = sources.root / "version.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.update(latest_version=VERSION, release_tag=tag)
+    data.pop("sha256", None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    assert any("sha256" in problem for problem in check_versions.problems(sources.root))
+    assert any("sha256" in problem for problem in check_versions.problems(sources.root, tag="v9.9.9"))
+    assert check_versions.problems(sources.root, tag=tag) == []
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    assert any("sha256" in problem for problem in check_versions.problems(sources.root))
+    monkeypatch.setenv("GITHUB_REF", f"refs/tags/{tag}")
+    assert check_versions.problems(sources.root) == []
+    assert any("sha256" in problem for problem in check_versions.problems(sources.root, tag=""))
+
+    path.write_text(json.dumps({**data, "sha256": ""}), encoding="utf-8")
+    assert any("sha256" in problem for problem in check_versions.problems(sources.root, tag=tag))
 
 
 @pytest.mark.parametrize("missed", range(len(EVERY_PLACE)))
 def test_one_missed_place_is_found(sources, missed):
+    path = sources.root / "version.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, "sha256": "0" * 64}), encoding="utf-8")
     for i, place in enumerate(EVERY_PLACE):
         if i != missed:
             sources(*place)
@@ -325,9 +352,11 @@ def test_published_version_json_must_match_the_installer(sources):
     old = json.loads((sources.root / "version.json").read_text(encoding="utf-8"))
     good = {**old, "latest_version": "9.9.9", "release_tag": "v9.9.9",
             "sha256": hashlib.sha256(b"MZ new").hexdigest()}
-    for data in (old, *({**good, key: old[key]} for key in ("latest_version", "release_tag", "sha256"))):
+    for data in (old, {**good, "latest_version": old["latest_version"]},
+                 {**good, "release_tag": old["release_tag"]}, {**good, "sha256": "0" * 64},
+                 {key: value for key, value in good.items() if key != "sha256"}):
         (sources.root / "version.json").write_text(json.dumps(data), encoding="utf-8")
-        assert check_versions.problems(sources.root, setup=setup)
+        assert check_versions.problems(sources.root, setup=setup, tag="v9.9.9")
     (sources.root / "version.json").write_text(json.dumps(good), encoding="utf-8")
     assert check_versions.problems(sources.root, setup=setup) == []
 
