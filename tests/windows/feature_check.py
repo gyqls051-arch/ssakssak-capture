@@ -44,6 +44,8 @@ results, app = [], None
 # ── 앱 ──────────────────────────────────────────────
 class App:
     def __init__(self, name, hotkeys=None, fresh=False, temp=None, home=None):
+        if isinstance(app, App):
+            app.kill()  # 앞 시험이 도중에 멈췄으면 아직 켜져 있다
         self.home = home or WORK / f"사용자 {name}"
         self.out = self.home / "캡처 결과"
         root = self.home / ".ssakkimchi"
