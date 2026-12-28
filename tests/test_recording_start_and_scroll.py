@@ -1,0 +1,63 @@
+"""녹화 시작 때 꺼지는 인코더, 뽑힌 드라이브, 긴 녹화 확인, 드문드문한 화면의 스크롤 캡처."""
+import time
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from ssakkimchi import recording
+from ssakkimchi import recording_journal as journal
+
+
+class FakeProcess:
+    """rc가 None이면 계속 돌고, 숫자면 띄우자마자 꺼진 ffmpeg."""
+    pid, stdin = 0, None
+
+    def __init__(self, rc):
+        self.returncode = rc
+
+    def poll(self):
+        return self.returncode
+
+    def communicate(self, *_args, **_kwargs):
+        self.returncode = 0
+
+
+@pytest.fixture
+def controller(monkeypatch, tmp_path):
+    folder = tmp_path / "captures"
+    folder.mkdir()
+    monkeypatch.setattr(journal, "recordings_path", lambda: tmp_path / "recordings.json")
+    monkeypatch.setattr(recording, "captures_dir", lambda: folder)
+    monkeypatch.setattr(recording, "find_ffmpeg", lambda: "ffmpeg.exe")
+    monkeypatch.setattr(recording, "crash_safe_args", lambda _ffmpeg: ())
+    monkeypatch.setattr(recording, "_ascii_workspace_if_needed", lambda _folder: None)
+    monkeypatch.setattr(recording, "_job_assign_pid", lambda _pid: None)
+    item = recording.RecordingController()
+    item.folder = folder
+    yield item
+    item.cancel()
+
+
+def test_missing_gpu_encoders_do_not_cost_the_first_seconds(controller, monkeypatch, qapp):
+    """그래픽 카드가 없는 인코더도 목록에는 있다. 하나에 1초씩 걸리면 앞부분이 녹화되지 않는다."""
+    launched = []
+
+    def popen(cmd, **_kwargs):
+        encoder = cmd[cmd.index("-c:v") + 1]
+        launched.append(encoder)
+        return FakeProcess(1 if encoder in ("h264_nvenc", "h264_qsv", "h264_amf") else None)
+
+    monkeypatch.setattr(recording.subprocess, "Popen", popen)
+    monkeypatch.setattr(recording, "available_encoders",
+                        lambda: ("h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "mpeg4"))
+    began = time.monotonic()
+    assert controller.start(recording.RecordRegion(0, 0, 320, 240)) is None
+    while launched[-1] != "h264_mf" and time.monotonic() - began < 5:
+        QApplication.processEvents()
+        time.sleep(.005)
+    assert launched[-1] == "h264_mf" and time.monotonic() - began < 2
+    controller.cancel()
+
+    launched.clear()
+    assert controller.start(recording.RecordRegion(0, 0, 320, 240)) is None
+    assert launched == ["h264_mf"]  # 이 PC에서 되는 것부터 쓴다

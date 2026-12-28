@@ -59,6 +59,7 @@ RECORDING_FPS = 30
 STOP_TIMEOUT_S = 30
 CHECK_TIMEOUT_S = 300
 WORKER_STOP_MS = 3000
+START_CHECK_MS = 100
 
 
 def _ascii_workspace_if_needed(target_dir: Path) -> Optional[Path]:
@@ -661,6 +662,11 @@ class RecordingController(QObject):
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
         self._tick.timeout.connect(self._on_tick)
+        # 시작하자마자 꺼진 인코더를 1초 시계까지 기다리면 그동안의 화면이 빠진다.
+        self._start_check = QTimer(self)
+        self._start_check.setInterval(START_CHECK_MS)
+        self._start_check.timeout.connect(self._on_start_check)
+        self._failed_encoders: set[str] = set()  # 이 PC에서 시작하지 못한 인코더. 다음 녹화에서는 뒤로 미룬다
         self._async_done.connect(self._on_async_stop_complete)
 
     def recover_leftovers(self) -> None:
@@ -705,7 +711,7 @@ class RecordingController(QObject):
             return "ffmpeg.exe를 찾지 못함\n(~/.ssakkimchi/bin/ffmpeg.exe 에 두거나 PATH 등록)"
         # 사용 가능한 인코더 전부를 후보 큐로 — 첫 후보가 시작 직후 죽으면
         # _on_tick이 다음 후보로 자동 재시도한다.
-        self._encoders = list(available_encoders()) or ["mpeg4"]
+        self._encoders = sorted(available_encoders(), key=self._failed_encoders.__contains__) or ["mpeg4"]
         self._mode = mode
         self._region = region
         self._earlier, self.earlier_videos = [], []
@@ -739,6 +745,7 @@ class RecordingController(QObject):
 
         self._elapsed = 0
         self._tick.start()
+        self._start_check.start()
         self.started.emit()
         return None
 
@@ -809,6 +816,12 @@ class RecordingController(QObject):
         _job_assign_pid(self._proc.pid)
         return None
 
+    def _on_start_check(self) -> None:
+        if self._proc is None or self._stopping or self._elapsed >= 2:
+            self._start_check.stop()
+        elif self._proc.poll() is not None:
+            self._on_tick()
+
     def _on_tick(self) -> None:
         if self._proc is None or self._stopping:
             return
@@ -819,6 +832,7 @@ class RecordingController(QObject):
             # 시작 직후 사망 = 인코더 초기화 실패 가능성 → 남은 후보로 자동 재시도.
             # 그 뒤의 사망은 이미 녹화한 내용이 있으므로 그냥 실패 처리.
             if self._elapsed < 2 and self._encoders:
+                self._failed_encoders.add(self._encoder)
                 ffmpeg = find_ffmpeg()
                 if ffmpeg and self._mp4_path is not None and self._use_a_fresh_file():
                     nxt = self._encoders.pop(0)
