@@ -172,7 +172,8 @@ class _ScreenSurface(QWidget):
     def _selection_rect(self) -> QRect:
         if self._start is None or self._end is None:
             return QRect()
-        return QRect(self._start, self._end).normalized()
+        # normalized()는 거꾸로 끈 영역을 양쪽 끝에서 1픽셀씩 줄인다.
+        return QRect.span(self._start, self._end)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
