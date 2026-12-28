@@ -1,13 +1,17 @@
 """녹화 시작 때 꺼지는 인코더, 뽑힌 드라이브, 긴 녹화 확인, 드문드문한 화면의 스크롤 캡처."""
+import random
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image, ImageDraw
+from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication
 
-from ssakkimchi import recording
+from ssakkimchi import recording, scroll_capture
 from ssakkimchi import recording_journal as journal
+from ssakkimchi.stitch import stitch_frames
 
 
 class FakeProcess:
@@ -101,3 +105,48 @@ def test_a_long_recording_gets_more_time_to_be_checked(monkeypatch):
         monkeypatch.setattr(Path, "stat", lambda _self, size=size, **_k: SimpleNamespace(st_size=size))
         assert recording._readable_seconds(Path("a.mp4")) == 1.0
     assert limits == [recording.CHECK_TIMEOUT_S, 3000]
+
+
+def sparse_page(pitch):
+    """넓고 거의 비어 있는 화면. 스크롤해도 바뀌는 픽셀의 평균은 아주 작다."""
+    page = Image.new("RGB", (1800, 3000), "white")
+    draw = ImageDraw.Draw(page)
+    rng = random.Random(1)
+    for y in range(30, 2960, pitch):
+        for x in range(40, 200, 8):
+            draw.rectangle((x, y + rng.randrange(6), x + 2, y + 8 + rng.randrange(8)), fill="black")
+    return page
+
+
+def scroll_frames(monkeypatch, shots):
+    monkeypatch.setattr(scroll_capture.Toast, "show_text", lambda *_a, **_k: None)
+    item = scroll_capture.ScrollCaptureController(QRect(0, 0, 40, 40))
+    stops = []
+    monkeypatch.setattr(item, "stop", lambda: stops.append(1))
+    left = list(shots)
+    monkeypatch.setattr(item, "_grab_frame", lambda: left.pop(0) if len(left) > 1 else left[0])
+    item._frames.append(item._grab_frame())
+    for _ in range(400):
+        item._tick()
+        if stops:
+            break
+    return item._frames
+
+
+@pytest.mark.parametrize("pitch", [100, 200])
+def test_a_mostly_empty_page_is_scrolled_to_the_end(monkeypatch, pitch):
+    page = sparse_page(pitch)
+    frames = scroll_frames(monkeypatch, [page.crop((0, y, 1800, y + 1000)) for y in range(0, 2001, 100 + pitch // 7)]
+                           + [page.crop((0, 2000, 1800, 3000))])
+    result = stitch_frames(frames)
+    assert result is not None and result.image.height >= page.height
+
+
+def test_caret_clock_and_scrollbar_are_not_a_scroll(monkeypatch):
+    page = sparse_page(100).crop((0, 0, 1800, 1000))
+    other = page.copy()
+    draw = ImageDraw.Draw(other)
+    draw.rectangle((300, 480, 301, 500), fill="black")      # 깜빡이는 커서
+    draw.rectangle((1600, 4, 1680, 20), fill="black")       # 시계
+    draw.rectangle((1790, 100, 1796, 900), fill=(150, 150, 150))  # 나타났다 사라지는 스크롤 막대
+    assert len(scroll_frames(monkeypatch, [page, other] * 300)) == 1
