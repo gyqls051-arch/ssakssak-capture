@@ -2,6 +2,7 @@
 
 - 쓰기: 같은 폴더의 임시 파일에 다 쓴 뒤 교체한다. 도중에 꺼져도 이전 파일이 남는다.
 - 읽기: 손상된 파일은 ``<이름>.bad`` 로 한 벌 남기고 빈 값으로 시작한다.
+  다른 프로그램이 잡고 있어 읽지 못한 파일도 덮어쓰기 전에 같은 이름으로 남긴다.
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from .logging_setup import get_logger
 
 
 log = get_logger("safe_json")
+
+_unread: set[Path] = set()  # 있지만 읽지 못한 파일. 덮어쓰기 전에 한 벌 남긴다
 
 
 def _read_bytes(path: Path) -> bytes:
@@ -38,7 +41,9 @@ def _load_json_dict(path: Path) -> dict | None:
     except OSError as exc:
         if not isinstance(exc, FileNotFoundError):
             log.warning("settings file unreadable: %s (%s)", path.name, exc)
+            _unread.add(path)
         return None
+    _unread.discard(path)
     try:
         data = json.loads(raw.decode("utf-8-sig"))
         if isinstance(data, dict):
@@ -78,6 +83,10 @@ def write_text(path: Path, payload: str) -> None:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())
+        if path in _unread:
+            if path.exists():
+                path.with_name(path.name + ".bad").write_bytes(path.read_bytes())
+            _unread.discard(path)
         os.replace(tmp, path)
     except BaseException:
         try:
