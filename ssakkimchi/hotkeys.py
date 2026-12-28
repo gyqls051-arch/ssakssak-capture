@@ -21,19 +21,6 @@ _KEY_ALIASES = {
 }
 
 
-def _pynput_key_to_name(key) -> Optional[str]:
-    if key is None:
-        return None
-    try:
-        if hasattr(key, "name") and key.name:
-            return _KEY_ALIASES.get(key.name.lower(), key.name.lower())
-        if hasattr(key, "char") and key.char:
-            return key.char.lower()
-    except Exception:
-        pass
-    return None
-
-
 def split_combo(combo: str) -> list:
     """'+' 로 나눈다. 빈 자리는 + 키 자체다: 'Ctrl++' → ['Ctrl', '+']."""
     parts, start = [], 0
@@ -80,8 +67,8 @@ class HotkeyTester(QObject):
 
     def __init__(self, target_combo: str, timeout_ms: int = 5000) -> None:
         super().__init__()
-        self._target = _parse_combo_to_keyset(target_combo)
-        self._pressed: set = set()
+        self._combo = target_combo
+        self._hotkey = None
         self._matched = False
         self._listener = None
         self._timer = QTimer(self)
@@ -90,10 +77,12 @@ class HotkeyTester(QObject):
         self._timer.timeout.connect(self._on_timeout)
 
     def start(self) -> bool:
-        if _pkb is None or not self._target:
+        if _pkb is None or not self._combo:
             self.result.emit(False)
             return False
         try:
+            # 실제 등록(GlobalHotKeys)과 같은 방식으로 비교한다.
+            self._hotkey = _pkb.HotKey(_pkb.HotKey.parse(self._combo), self._on_match)
             self._listener = _pkb.Listener(
                 on_press=self._on_press,
                 on_release=self._on_release,
@@ -109,19 +98,22 @@ class HotkeyTester(QObject):
         self._stop_quietly()
 
     def _on_press(self, key) -> None:
-        name = _pynput_key_to_name(key)
-        if not name:
-            return
-        self._pressed.add(name)
-        if not self._matched and self._target.issubset(self._pressed):
-            self._matched = True
-            self._stop_quietly()
-            self.result.emit(True)
+        # Ctrl+S의 S는 제어 문자로 들어온다. canonical이 원래 글자로 되돌린다.
+        listener = self._listener
+        if listener is not None:
+            self._hotkey.press(listener.canonical(key))
 
     def _on_release(self, key) -> None:
-        name = _pynput_key_to_name(key)
-        if name and name in self._pressed:
-            self._pressed.discard(name)
+        listener = self._listener
+        if listener is not None:
+            self._hotkey.release(listener.canonical(key))
+
+    def _on_match(self) -> None:
+        if self._matched:
+            return
+        self._matched = True
+        self._stop_quietly()
+        self.result.emit(True)
 
     def _on_timeout(self) -> None:
         if not self._matched:
