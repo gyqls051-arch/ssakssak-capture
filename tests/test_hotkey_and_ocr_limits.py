@@ -41,6 +41,19 @@ def test_a_running_recording_can_still_be_stopped():
     assert item.calls == ["stop"]
 
 
+def test_hotkeys_do_not_open_a_blocked_screen_behind_a_modal_window(monkeypatch):
+    toasts = []
+    monkeypatch.setattr(app_module.Toast, "show_text", lambda text, **_k: toasts.append(text))
+    monkeypatch.setattr(app_module.QApplication, "activeModalWidget", lambda: object())
+    item = _app_like()
+    item._hotkey_dialog_open = False
+    for action in ("region", "window", "scroll", "record", "gif", "color", "distance", "ocr"):
+        _controller()._on_hotkey(item, action)
+    assert item.calls == [] and len(toasts) == 8
+    _controller()._on_hotkey(item, "full")
+    assert item.calls == ["full_capture"]
+
+
 def test_closing_the_settings_turns_hotkeys_back_on(monkeypatch):
     seen = []
     item = SimpleNamespace(_settings_dialog=None, _current_hotkey_bindings=dict)

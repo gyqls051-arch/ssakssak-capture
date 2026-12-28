@@ -689,6 +689,10 @@ class SsakKimchiApp:
         # 설정 창에서 키를 눌러 보는 중이다. 여기서 캡처를 열면 모달 창에 막혀 조작할 수 없다.
         if self._hotkey_dialog_open:
             return
+        # 설정·진단·업데이트 창도 모달이라 고르는 화면이 뜨면 화면만 덮고 눌리지 않는다. 고를 것이 없는 전체 캡처는 된다.
+        if action != "full" and QApplication.activeModalWidget() is not None:
+            Toast.show_text("열려 있는 창을 닫은 뒤 다시 해 주세요", duration_ms=2600)
+            return
         handler = {
             "region": self.start_region_capture,
             "full": self.start_full_capture,
