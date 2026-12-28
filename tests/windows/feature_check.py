@@ -347,7 +347,12 @@ def full():
         got = load(path)
         a = same(got[Y:Y + H, X:X + W], PATTERN)
         size = got.shape[1::-1] == screen()
-        b = same(clipboard_image(), got)
+        clip = clipboard_image()
+        b = same(clip, got)
+        alpha = np.asarray(Image.open(path).convert("RGBA"))[:, :, 3]
+        print("   PNG mode", Image.open(path).mode, "alpha:", dict(zip(*(v.tolist() for v in np.unique(alpha, return_counts=True)))),
+              "sample file/clip", got[1000, 1500], None if clip is None else clip[1000, 1500])
+        b = b or ("" if alpha.min() == 255 else f"투명한 픽셀 {int((alpha < 255).sum())}")
     return size and not a and not b, f"{got.shape[1::-1]} (화면 {screen()}) 시험 창 {a or '픽셀 같음'} 클립보드:{b or '같음'}"
 
 
@@ -395,7 +400,32 @@ def page_image(width, height, sparse=False):
     return np.asarray(img)
 
 
-def scroll_and_capture(x, y, w, h, notches, pause, step=1):
+def where(view, page):
+    """지금 보이는 부분이 문서의 몇 번째 줄부터인지. 못 찾으면 -1."""
+    for top in range(page.shape[0] - view.shape[0] + 1):
+        if np.array_equal(view[::60], page[top:top + view.shape[0]:60]) and np.array_equal(view, page[top:top + view.shape[0]]):
+            return top
+    return -1
+
+
+def runs(got, page):
+    """받은 그림이 문서의 어느 줄들로 이루어졌는지 (문서 줄 시작, 줄 수)."""
+    at = {}
+    for i, row in enumerate(page):
+        at.setdefault(row.tobytes(), []).append(i)
+    out, last = [], -2
+    for row in got:
+        places = at.get(row.tobytes(), [-1])
+        here = last + 1 if last + 1 in places else places[0]
+        if out and here == last + 1:
+            out[-1][1] += 1
+        else:
+            out.append([here, 1])
+        last = here
+    return out
+
+
+def scroll_and_capture(x, y, w, h, notches, pause, step=1, page=None):
     before = app.files()
     open_picker("alt", "4")
     win.drag(x, y, x + w - 1, y + h - 1)
@@ -403,9 +433,14 @@ def scroll_and_capture(x, y, w, h, notches, pause, step=1):
         raise AssertionError("영역을 고른 뒤 화면이 닫히지 않음")
     time.sleep(1.0)
     win.move(x + w // 2, y + h // 2)
-    for _ in range(notches):
+    tops = []
+    for n in range(notches):
         win.wheel(-step)
         time.sleep(pause)
+        if page is not None and n % 6 == 0:
+            tops.append(where(grab()[y:y + h, x:x + w], page))
+    if page is not None:
+        print("   실제로 굴러간 위치:", tops)
     path = new_file(before, "*_scroll_*.png", 60)
     if path is None:
         raise AssertionError("결과 파일이 없음 (취소되었거나 이어 붙이지 못함)")
@@ -420,17 +455,15 @@ def compare_page(got, page):
         if not rows.size:
             return True, f"{got.shape[1::-1]} 문서와 픽셀 같음"
         return False, f"{got.shape[1::-1]} 다른 줄 {rows.size}개 ({rows[0]}~{rows[-1]})"
-    index = {row.tobytes(): i for i, row in reversed(list(enumerate(page)))}
-    seen = [index.get(row.tobytes(), -1) for row in got]
     orange = int((got == (255, 140, 0)).all(axis=(1, 2)).sum())
-    return False, f"{got.shape[1::-1]} / 문서 {page.shape[1::-1]}, 문서에 없는 줄 {seen.count(-1)}, 이어진 곳 표시선 {orange}줄, 끝 {seen[-3:]}"
+    return False, f"{got.shape[1::-1]} / 문서 {page.shape[1::-1]}, 표시선 {orange}줄, 문서의 줄 (시작, 수) {runs(got, page)[:12]}"
 
 
 @feature("스크롤 캡처: 글이 빽빽한 문서 (Alt+4)")
 def scroll_dense():
     page = page_image(700, 3600)
     with Stage("page", X, Y, 700, 560, save(page, "긴 문서.png")):
-        got, path = scroll_and_capture(X, Y, 700, 560, 56, 0.22)
+        got, path = scroll_and_capture(X, Y, 700, 560, 56, 0.22, page=page)
         return compare_page(got, page)
 
 
@@ -438,7 +471,7 @@ def scroll_dense():
 def scroll_sparse():
     page = page_image(1100, 2600, sparse=True)
     with Stage("page", X, Y, 1100, 700, save(page, "빈 문서.png")):
-        got, path = scroll_and_capture(X, Y, 1100, 700, 36, 0.22)
+        got, path = scroll_and_capture(X, Y, 1100, 700, 36, 0.22, page=page)
         return compare_page(got, page)
 
 
@@ -495,7 +528,8 @@ def web_scroll(sticky):
         want = page.copy()
         if sticky:
             want[:50] = shot[y:y + 50, x:x + 700]
-        return compare_page(got, want)
+        # 고른 영역의 아래 끝이 창 끝보다 조금 위라 문서의 마지막 몇 줄은 영역에 들어오지 않는다
+        return compare_page(got, want[:got.shape[0]] if 0 <= want.shape[0] - got.shape[0] <= 13 else want)
     finally:
         win.close(top["hwnd"])
         time.sleep(1)
@@ -562,7 +596,7 @@ def ocr_run(lines, size=(760, 300), px=28):
         open_picker("alt", "7")
         win.drag(X, Y, X + size[0] - 1, Y + size[1] - 1)
         text = win.wait_for(clipboard_text, 20)
-        shown = win.wait_for(lambda: next((w for w in win.windows(app.pid) if w["title"] == "OCR 결과"), None), 3)
+        shown = win.wait_for(lambda: next((w for w in win.windows(app.pid) if w["title"].startswith("OCR 결과")), None), 3)
         if shown:
             win.close(shown["hwnd"])
     return text or "", bool(shown)
@@ -827,13 +861,22 @@ def custom_keys():
         open_picker("ctrl", "shift", "q")
         win.drag(X, Y, X + 99, Y + 99)
         a = same(load(new_file(before)), PATTERN[:100, :100])
+        open_picker("ctrl", "shift", "q")
+        win.press("esc")
+        esc = bool(win.wait_for(lambda: not app.overlays(), 3))
+        if not esc:
+            print("   foreground:", [w for w in win.windows() if w["hwnd"] == win.user32.GetForegroundWindow()])
+            win.move(X, Y)
+            win.button(8)
+            win.button(16)
+            print("   right click closes it:", bool(win.wait_for(lambda: not app.overlays(), 3)))
         before = app.files()
         win.press("print")
         b = new_file(before, "*_full_*.png", 6)
     ended = app.stop()
     restored = route()
-    ok = not old_key and not a and b and during == 0 and restored == original and ended
-    return bool(ok), (f"Ctrl+Shift+Q 캡처 {a or '픽셀 같음'}, 예전 Alt+1 {'아직 작동' if old_key else '멈춤'}, PrtSc 전체 캡처 {'됨' if b else '안 됨'}, "
+    ok = not old_key and esc and not a and b and during == 0 and restored == original and ended
+    return bool(ok), (f"Ctrl+Shift+Q 캡처 {a or '픽셀 같음'}, Esc 취소 {esc}, 예전 Alt+1 {'아직 작동' if old_key else '멈춤'}, PrtSc 전체 캡처 {'됨' if b else '안 됨'}, "
                       f"Windows PrtSc 값 {original}→{during}→{restored}")
 
 
