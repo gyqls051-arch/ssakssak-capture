@@ -59,3 +59,65 @@ jobs:
       - name: Install, run, reinstall, uninstall
         run: python tests/windows/install_check.py (Get-Item dist/Setup_SsakKimchiCapture_*.exe).FullName
         shell: pwsh
+
+  features:
+    name: Features (${{ matrix.target }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.target != 'fixed' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [published, published-source, fixed]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: matrix.target == 'published-source'
+        with:
+          ref: v1.0.11
+          path: published
+          persist-credentials: false
+      - run: ./tests/windows/setup-python.ps1
+        shell: pwsh
+      - name: Install locked dependencies
+        run: python -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
+      - name: Install the published app
+        if: matrix.target == 'published'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $base = 'https://github.com/gyqls051-arch/ssakssak-capture/releases/latest/download'
+          Invoke-WebRequest "$base/Setup_SsakKimchiCapture.exe" -OutFile "$env:RUNNER_TEMP/Setup_SsakKimchiCapture.exe"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP/Setup_SsakKimchiCapture.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output $hash
+          $sums = (Invoke-WebRequest "$base/SHA256SUMS.txt").Content
+          if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+          if (-not $sums.Contains($hash)) { throw "SHA-256 is not in SHA256SUMS.txt: $sums" }
+          python tests/windows/install_check.py "$env:RUNNER_TEMP/Setup_SsakKimchiCapture.exe"
+          Write-Output "install check rc=$LASTEXITCODE"
+          $app = "$env:LOCALAPPDATA/Programs/싹싹김치 캡처"
+          "FFMPEG=$app/_internal/bin/ffmpeg.exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Fetch the pinned ffmpeg
+        if: matrix.target != 'published'
+        shell: pwsh
+        run: |
+          $root = if ($env:TARGET -eq 'published-source') { 'published' } else { '.' }
+          python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path(sys.argv[1], 'bin/ffmpeg.exe').resolve(), print)" $root
+          "FFMPEG=$((Resolve-Path "$root/bin/ffmpeg.exe").Path)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Use every feature for real
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $command = switch ($env:TARGET) {
+            'published' { , "$env:LOCALAPPDATA/Programs/싹싹김치 캡처/싹싹김치 캡처.exe" }
+            'published-source' { 'python', (Resolve-Path 'published/main.py').Path }
+            default { 'python', (Resolve-Path 'main.py').Path }
+          }
+          python tests/windows/feature_check.py --ffmpeg $env:FFMPEG -- @command
+          exit $LASTEXITCODE
