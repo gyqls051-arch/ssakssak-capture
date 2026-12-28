@@ -42,7 +42,7 @@ def grab_qimage(region: dict, sct: Optional[object] = None) -> Optional[QImage]:
             shot.width,
             shot.height,
             shot.width * 4,
-            QImage.Format_ARGB32,
+            QImage.Format_RGB32,  # 넷째 바이트는 투명도가 아니다. 투명도로 읽으면 0인 곳이 붙여 넣을 때 사라진다
         ).copy()
     finally:
         if own:
