@@ -1117,6 +1117,7 @@ class SsakKimchiApp:
         if self._color_active:
             self._stop_color_pick()
         self._record_mode = mode
+        self._recorder.check_encoders()
         self._hide_dock_for_capture()
         Toast.show_text(hint, duration_ms=1800)
         QTimer.singleShot(160, lambda om=overlay_mode: self._begin_shared_overlay(om))

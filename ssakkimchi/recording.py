@@ -60,6 +60,7 @@ STOP_TIMEOUT_S = 30
 CHECK_TIMEOUT_S = 300
 WORKER_STOP_MS = 3000
 START_CHECK_MS = 100
+HARDWARE_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
 
 
 def _ascii_workspace_if_needed(target_dir: Path) -> Optional[Path]:
@@ -187,6 +188,26 @@ def _progress_seconds(output: bytes) -> float:
         if key == b"out_time_us" and value.strip().isdigit():
             seconds = int(value) / 1_000_000
     return seconds
+
+
+def _encoder_works(ffmpeg: str, encoder: str) -> bool:
+    """이 PC에서 인코더가 실제로 열리는지. ffmpeg 목록에는 그래픽 카드가 없어도 이름이 나온다. 모르면 True."""
+    try:
+        proc = subprocess.Popen(
+            [ffmpeg, "-v", "quiet", "-nostdin", "-f", "lavfi", "-i", "color=black:s=640x360:r=30",
+             "-frames:v", "5", *encoder_args(encoder), "-f", "null", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=_creation_flags(),
+        )
+    except OSError:
+        return True
+    _job_assign_pid(proc.pid)
+    try:
+        return proc.wait(timeout=10) == 0
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        return True
 
 
 def _same_length(a: float, b: float) -> bool:
@@ -675,6 +696,7 @@ class RecordingController(QObject):
         self._start_check.setInterval(START_CHECK_MS)
         self._start_check.timeout.connect(self._on_start_check)
         self._failed_encoders: set[str] = set()  # 이 PC에서 시작하지 못한 인코더. 다음 녹화에서는 뒤로 미룬다
+        self._encoders_checked = False
         self._async_done.connect(self._on_async_stop_complete)
 
     def recover_leftovers(self) -> None:
@@ -710,6 +732,25 @@ class RecordingController(QObject):
     def last_encoder(self) -> str:
         """이번 실행에서 마지막 녹화가 쓴 인코더. 녹화한 적이 없으면 빈 글자."""
         return self._encoder
+
+    def check_encoders(self) -> None:
+        """영역을 고르는 동안 하드웨어 인코더를 시험해, 첫 녹화의 앞부분이 빠지지 않게 한다. 앱을 켠 뒤 한 번만."""
+        if self._encoders_checked:
+            return
+        self._encoders_checked = True
+
+        def check(ffmpeg: str, encoder: str) -> None:
+            if not _encoder_works(ffmpeg, encoder):
+                log.info("encoder does not work on this PC: %s", encoder)
+                self._failed_encoders.add(encoder)
+
+        def check_all() -> None:
+            ffmpeg = find_ffmpeg()
+            for encoder in available_encoders() if ffmpeg else ():
+                if encoder in HARDWARE_ENCODERS:
+                    threading.Thread(target=check, args=(ffmpeg, encoder), name=f"check-{encoder}", daemon=True).start()
+
+        threading.Thread(target=check_all, name="check-encoders", daemon=True).start()
 
     def start(self, region: RecordRegion, mode: str = "mp4") -> Optional[str]:
         if self.is_active():
