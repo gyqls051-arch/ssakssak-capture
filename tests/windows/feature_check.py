@@ -248,9 +248,9 @@ def first_run():
     app = App("새 사용자", fresh=True)
     names = [c["name"] for c in win.controls(app.pid)]
     dock = [n for n in ("부분 캡처", "전체 캡처", "창 캡처", "스크롤 캡처", "색 추출", "거리 측정", "OCR", "화면 녹화", "GIF 녹화") if n in names]
-    titles = [w["title"] for w in win.windows(app.pid) if w["title"]]
+    titles = [w["title"] for w in win.windows(app.pid) if w["title"] not in ("", "싹싹캡처")]
     for w in win.windows(app.pid):
-        if w["title"]:
+        if w["title"] and w["title"] != "싹싹캡처":
             win.close(w["hwnd"])
     time.sleep(0.5)
     win.press("alt", "2")
@@ -701,7 +701,7 @@ def crash():
 def modal():
     if not win.click_control(app.pid, "설정"):
         return False, "설정 단추를 찾지 못함"
-    dlg = win.wait_for(lambda: next((w for w in win.windows(app.pid) if w["title"]), None), 5)
+    dlg = win.wait_for(lambda: next((w for w in win.windows(app.pid) if w["title"] not in ("", "싹싹캡처")), None), 5)
     if not dlg:
         return False, "설정 창이 뜨지 않음"
     time.sleep(0.5)

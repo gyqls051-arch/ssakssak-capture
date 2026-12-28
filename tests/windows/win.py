@@ -192,8 +192,9 @@ def describe(pid: int) -> None:
 def quit_app(pid: int, alive, seconds: float = 20) -> bool:
     """사용자처럼 끈다: 안내 창을 닫고, 도크의 끄기 단추를 누르고, 종료 때 뜨는 창을 닫는다."""
     move(5, 5)
+    dock = "싹싹캡처"  # 도크에 닫기를 보내면 끝나지 않고 트레이로 숨는다
     for w in windows(pid):
-        if w["title"]:
+        if w["title"] and w["title"] != dock:
             close(w["hwnd"])
     time.sleep(0.8)
     if not click_control(pid, "싹싹캡처 끄기"):
@@ -202,7 +203,7 @@ def quit_app(pid: int, alive, seconds: float = 20) -> bool:
 
     def gone():
         for w in windows(pid):
-            if w["title"]:
+            if w["title"] and w["title"] != dock:
                 close(w["hwnd"])
         return not alive()
 

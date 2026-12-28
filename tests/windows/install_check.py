@@ -92,10 +92,14 @@ if install("조용히 설치"):
     info = registered()
     rc, took = run_quiet([info["UninstallString"].strip('"'), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
     win.wait_for(lambda: not EXE.exists() and registered() is None, 40, 0.5)
+    start = time.monotonic()
+    # 제거기는 자신을 맨 마지막에, 끝난 뒤에 지운다
+    gone = win.wait_for(lambda: not APP.exists(), 60, 0.2)
+    print(f"   설치 폴더가 사라짐: {bool(gone)} {time.monotonic() - start:.1f}s 뒤")
     left = [str(p.relative_to(APP)) for p in APP.rglob("*")][:20] if APP.exists() else []
-    check("제거", rc == 0 and not EXE.exists() and registered() is None, f"rc={rc} {took:.0f}s left={left}")
+    check("제거", rc == 0 and bool(gone) and registered() is None, f"rc={rc} {took:.0f}s left={left}")
     check("제거해도 내 설정은 남는다", LOG.is_file(), str(LOG.parent.parent.name))
-    install("제거 뒤 다시 설치")
-    start_and_stop("다시 설치한 앱")
+    if install("제거 뒤 다시 설치"):
+        start_and_stop("다시 설치한 앱")
 print("FAILED:", failed)
 sys.exit(bool(failed))
