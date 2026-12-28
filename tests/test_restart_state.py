@@ -28,7 +28,7 @@ def pump(qapp, until=lambda: False, seconds=0.4):
 
 class Listener:
     """전역 키 감시를 실제로 켜지 않는다."""
-    def __init__(self, mapping):
+    def __init__(self, mapping, **_options):
         self.mapping = mapping
 
     def start(self):
