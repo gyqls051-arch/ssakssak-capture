@@ -1,5 +1,7 @@
 """녹화 시작 때 꺼지는 인코더, 뽑힌 드라이브, 긴 녹화 확인, 드문드문한 화면의 스크롤 캡처."""
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -81,3 +83,21 @@ def test_nothing_is_left_on_record_when_the_file_was_removed(controller):
     controller._mp4_path.unlink()
     controller._fail("녹화가 비정상 종료됨")
     assert journal.load() == []
+
+
+def test_a_long_recording_gets_more_time_to_be_checked(monkeypatch):
+    """시간이 모자라면 끝까지 읽지 못한 것으로 보고, 앞 1초만 재생되는 조각 파일을 그대로 둔다."""
+    limits = []
+
+    class Check(FakeProcess):
+        def communicate(self, timeout=None):
+            limits.append(timeout)
+            return b"out_time_us=1000000\n", None
+
+    monkeypatch.setattr(recording, "find_ffmpeg", lambda: "ffmpeg.exe")
+    monkeypatch.setattr(recording, "_job_assign_pid", lambda _pid: None)
+    monkeypatch.setattr(recording.subprocess, "Popen", lambda *_a, **_k: Check(0))
+    for size in (10, 3_000_000_000):
+        monkeypatch.setattr(Path, "stat", lambda _self, size=size, **_k: SimpleNamespace(st_size=size))
+        assert recording._readable_seconds(Path("a.mp4")) == 1.0
+    assert limits == [recording.CHECK_TIMEOUT_S, 3000]

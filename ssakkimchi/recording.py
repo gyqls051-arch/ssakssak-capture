@@ -203,6 +203,14 @@ def _video_state(path: Path) -> str:
     return "whole" if whole else "partial"
 
 
+def _check_limit(path: Path) -> float:
+    """확인이 멈춘 것으로 볼 시간. 몇 시간짜리 녹화는 5분 안에 다 읽지 못하므로 크기만큼 늘린다."""
+    try:
+        return max(CHECK_TIMEOUT_S, path.stat().st_size / 1_000_000)
+    except OSError:
+        return CHECK_TIMEOUT_S
+
+
 def _run_check(*args: str) -> Optional[bytes]:
     """번들 ffmpeg를 돌려 출력을 돌려준다. 오류가 하나라도 있으면 None."""
     try:
@@ -216,7 +224,7 @@ def _run_check(*args: str) -> Optional[bytes]:
     # 앱이 꺼지면 함께 끝나야 다음 실행이 같은 파일을 다시 묶을 때 겹치지 않는다.
     _job_assign_pid(proc.pid)
     try:
-        out, _ = proc.communicate(timeout=CHECK_TIMEOUT_S)
+        out, _ = proc.communicate(timeout=_check_limit(Path(args[args.index("-i") + 1])))
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
