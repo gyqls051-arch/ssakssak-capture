@@ -36,7 +36,7 @@ jobs:
       - name: Fetch the pinned ffmpeg
         run: python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path('bin/ffmpeg.exe').resolve(), print)"
       - name: Run tests
-        run: python -m pytest -q -rfEs --tb=short tests
+        run: python -u -m pytest -v -rfEs --tb=short --durations=15 -o faulthandler_timeout=120 tests
 
   build:
     name: Build, install, run, uninstall
