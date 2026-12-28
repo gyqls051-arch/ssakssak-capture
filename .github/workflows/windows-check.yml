@@ -37,6 +37,17 @@ jobs:
         run: python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path('bin/ffmpeg.exe').resolve(), print)"
       - name: Run tests
         run: python -u -m pytest -v -rfEs --tb=short --durations=15 -o faulthandler_timeout=120 tests
+      - name: Start two apps at once, again and again
+        if: always()
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($i in 1..15) {
+            python -m pytest -q --tb=line --basetemp="$env:RUNNER_TEMP/two$i" tests/test_review_blockers.py -k simultaneous_starts
+            if ($LASTEXITCODE -ne 0) { $bad++; Get-ChildItem "$env:RUNNER_TEMP/two$i" -Recurse -Force -Filter ssakkimchi.log | ForEach-Object { Get-Content $_.FullName -Encoding utf8 } }
+          }
+          Write-Output "TWO APPS: $bad of 15 failed"
+          exit 0
 
   build:
     name: Build, install, run, uninstall

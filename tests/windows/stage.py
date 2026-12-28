@@ -40,7 +40,7 @@ elif kind == "page":
     win.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     body = QLabel()
     body.setPixmap(QPixmap(sys.argv[6]))
-    body.adjustSize()
+    body.setFixedSize(body.pixmap().size())  # adjustSize는 화면의 2/3까지만 키운다
     win.setWidget(body)
 else:
     win = QLabel()
