@@ -1,0 +1,61 @@
+name: Windows check
+
+on:
+  push:
+    branches:
+      - 'check/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  tests:
+    name: Test suite on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: ./tests/windows/setup-python.ps1
+        shell: pwsh
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'pip failed' }
+          python -m pip install --disable-pip-version-check -q pytest==8.4.2
+        shell: pwsh
+      - name: Fetch the pinned ffmpeg
+        run: python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path('bin/ffmpeg.exe').resolve(), print)"
+      - name: Run tests
+        run: python -m pytest -q -rfEs --tb=short tests
+
+  build:
+    name: Build, install, run, uninstall
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: ./tests/windows/setup-python.ps1
+        shell: pwsh
+      - name: Install locked dependencies
+        run: python -m pip install --disable-pip-version-check -q --require-hashes -r requirements.txt
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Build executable
+        run: python tools/package.py --prepare-only
+      - name: Bundle and compile the installer
+        run: python tools/package.py --bundle-only
+      - name: Install, run, reinstall, uninstall
+        run: python tests/windows/install_check.py (Get-Item dist/Setup_SsakKimchiCapture_*.exe).FullName
+        shell: pwsh
