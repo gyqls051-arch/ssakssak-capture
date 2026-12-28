@@ -177,6 +177,48 @@ def clipboard_image():
     return None
 
 
+def clipboard_formats(want):
+    """클립보드에 놓인 그림 형식마다 저장한 파일과 색이 얼마나 다른지. 프로그램마다 읽는 형식이 다르다."""
+    u, k = win.user32, win.kernel32
+    u.GetClipboardData.restype = k.GlobalLock.restype = ctypes.c_void_p
+    k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = k.GlobalSize.argtypes = [ctypes.c_void_p]
+    k.GlobalSize.restype = ctypes.c_size_t
+    out = []
+    if not u.OpenClipboard(None):
+        return out
+    try:
+        fmt = u.EnumClipboardFormats(0)
+        while fmt:
+            name = ctypes.create_unicode_buffer(80)
+            u.GetClipboardFormatNameW(fmt, name, 80)
+            label, note = name.value or {2: "CF_BITMAP", 8: "CF_DIB", 17: "CF_DIBV5"}.get(fmt, str(fmt)), ""
+            if fmt in (8, 17) or label in ("PNG", "image/png"):
+                h = u.GetClipboardData(fmt)
+                if h:
+                    data = ctypes.string_at(k.GlobalLock(h), k.GlobalSize(h))
+                    k.GlobalUnlock(h)
+                    if fmt in (8, 17):
+                        size, w, hh = np.frombuffer(data, "<i4", 3)
+                        bits, comp = np.frombuffer(data, "<u2", 1, 14)[0], np.frombuffer(data, "<u4", 1, 16)[0]
+                        start = int(size) + (12 if comp == 3 and size == 40 else 0)
+                        line = (int(w) * int(bits) // 8 + 3) // 4 * 4
+                        px = np.frombuffer(data, np.uint8, line * abs(int(hh)), start).reshape(abs(int(hh)), line)
+                        px = px[:, :int(w) * int(bits) // 8].reshape(abs(int(hh)), int(w), int(bits) // 8)[:, :, 2::-1]
+                        image, note = (px[::-1] if hh > 0 else px), f"{bits}bit comp={comp} "
+                    else:
+                        image = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"))
+                    if image.shape == want.shape:
+                        d = np.abs(image.astype(int) - want)
+                        note += f"다른 픽셀 {int(d.any(axis=2).sum())} 가장 큰 차이 {int(d.max())}"
+                    else:
+                        note += f"크기 {image.shape}"
+            out.append(f"{label}: {note}")
+            fmt = u.EnumClipboardFormats(fmt)
+    finally:
+        u.CloseClipboard()
+    return out
+
+
 def pattern(w, h, seed=1):
     rng = np.random.default_rng(seed)
     small = rng.integers(0, 256, (h // 8 + 1, w // 8 + 1, 3), dtype=np.uint8)
@@ -348,10 +390,15 @@ def full():
         a = same(got[Y:Y + H, X:X + W], PATTERN)
         size = got.shape[1::-1] == screen()
         clip = clipboard_image()
+        print("   clipboard:", clipboard_formats(got))
         b = same(clip, got)
         alpha = np.asarray(Image.open(path).convert("RGBA"))[:, :, 3]
         print("   PNG mode", Image.open(path).mode, "alpha:", dict(zip(*(v.tolist() for v in np.unique(alpha, return_counts=True)))),
               "sample file/clip", got[1000, 1500], None if clip is None else clip[1000, 1500])
+        if clip is not None and clip.shape == got.shape:
+            d = np.abs(clip.astype(int) - got)
+            print("   difference: max", int(d.max()), "mean", round(float(d.mean()), 3), "where",
+                  [int(v) for v in np.argwhere(d.any(axis=2)).min(axis=0)] if d.any() else None)
         b = b or ("" if alpha.min() == 255 else f"투명한 픽셀 {int((alpha < 255).sum())}")
     return size and not a and not b, f"{got.shape[1::-1]} (화면 {screen()}) 시험 창 {a or '픽셀 같음'} 클립보드:{b or '같음'}"
 
