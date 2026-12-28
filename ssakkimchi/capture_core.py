@@ -42,7 +42,8 @@ def grab_qimage(region: dict, sct: Optional[object] = None) -> Optional[QImage]:
             shot.width,
             shot.height,
             shot.width * 4,
-            QImage.Format_RGB32,  # 넷째 바이트는 투명도가 아니다. 투명도로 읽으면 0인 곳이 붙여 넣을 때 사라진다
+            # 투명도가 있는 형식으로 두면 클립보드의 CF_DIBV5 그림이 저장한 파일과 다르게 읽힌다 (2026-12-28 실측).
+            QImage.Format_RGB32,
         ).copy()
     finally:
         if own:

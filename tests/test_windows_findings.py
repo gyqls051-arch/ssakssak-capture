@@ -3,9 +3,10 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from PySide6.QtCore import QPoint, QRect
 
-from ssakkimchi import capture_core, hotkeys, recording, region_capture
+from ssakkimchi import capture_core, hotkeys, recording, region_capture, scroll_capture
 from test_review_blockers import FFMPEG, needs_ffmpeg
 
 
@@ -17,8 +18,10 @@ def test_region_is_the_same_whichever_way_it_is_dragged(qapp, start, end):
     assert overlay._selection_rect() == QRect(40, 30, 401, 301)
 
 
-def test_screen_pixels_are_opaque(monkeypatch):
-    """화면을 읽은 그림의 넷째 바이트가 0인 곳이 붙여 넣은 그림에서 사라졌다."""
+def test_captured_pictures_have_no_alpha_channel():
+    """투명도가 있는 형식이면 클립보드에서 CF_DIBV5를 읽는 프로그램에 다른 그림이 붙었다."""
+    scrolled = scroll_capture.ScrollCaptureController._pil_to_qimage(Image.new("RGB", (3, 2), (30, 20, 10)))
+    assert not scrolled.hasAlphaChannel() and scrolled.pixelColor(2, 1).getRgb() == (30, 20, 10, 255)
     shot = SimpleNamespace(bgra=bytes([10, 20, 30, 0] * 4), width=2, height=2)
     image = capture_core.grab_qimage({}, SimpleNamespace(grab=lambda _region: shot))
     assert not image.hasAlphaChannel()

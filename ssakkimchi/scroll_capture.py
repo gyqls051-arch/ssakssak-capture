@@ -231,5 +231,5 @@ class ScrollCaptureController(QObject):
     def _pil_to_qimage(img: Image.Image) -> QImage:
         rgba = img.convert("RGBA")
         data = rgba.tobytes("raw", "BGRA")
-        qimg = QImage(data, rgba.width, rgba.height, rgba.width * 4, QImage.Format_ARGB32)
+        qimg = QImage(data, rgba.width, rgba.height, rgba.width * 4, QImage.Format_RGB32)
         return qimg.copy()
