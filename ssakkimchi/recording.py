@@ -696,6 +696,7 @@ class RecordingController(QObject):
         self._start_check.setInterval(START_CHECK_MS)
         self._start_check.timeout.connect(self._on_start_check)
         self._failed_encoders: set[str] = set()  # 이 PC에서 시작하지 못한 인코더. 다음 녹화에서는 뒤로 미룬다
+        self._died_at_start: set[str] = set()    # 그중 이번 시작에서 꺼진 것. 모두 꺼지면 인코더 탓이 아니므로 되돌린다
         self._encoders_checked = False
         self._async_done.connect(self._on_async_stop_complete)
 
@@ -761,6 +762,7 @@ class RecordingController(QObject):
         # 사용 가능한 인코더 전부를 후보 큐로 — 첫 후보가 시작 직후 죽으면
         # _on_tick이 다음 후보로 자동 재시도한다.
         self._encoders = sorted(available_encoders(), key=self._failed_encoders.__contains__) or ["mpeg4"]
+        self._died_at_start = set()
         self._mode = mode
         self._region = region
         self._earlier, self.earlier_videos = [], []
@@ -883,13 +885,17 @@ class RecordingController(QObject):
             # 시작 직후 사망 = 인코더 초기화 실패 가능성 → 남은 후보로 자동 재시도.
             # 그 뒤의 사망은 이미 녹화한 내용이 있으므로 그냥 실패 처리.
             if self._elapsed < 2 and self._encoders:
-                self._failed_encoders.add(self._encoder)
+                if self._encoder not in self._failed_encoders:
+                    self._failed_encoders.add(self._encoder)
+                    self._died_at_start.add(self._encoder)
                 ffmpeg = find_ffmpeg()
                 if ffmpeg and self._mp4_path is not None and self._use_a_fresh_file():
                     nxt = self._encoders.pop(0)
                     log.info("retrying with fallback encoder: %s", nxt)
                     if self._launch(ffmpeg, nxt) is None:
                         return
+            if self._elapsed < 2:
+                self._failed_encoders -= self._died_at_start
             self._tick.stop()
             self._fail(f"녹화가 비정상 종료됨 (rc={rc}, 인코더={self._encoder})")
             return
