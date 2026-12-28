@@ -10,7 +10,7 @@ import mss
 
 from .coords import logical_to_physical_rect
 from .logging_setup import get_logger
-from .stitch import EDGE_THRESHOLD, SCROLLBAR_PX, stitch_frames
+from .stitch import EDGE_THRESHOLD, SCROLLBAR_PX, changed_in_place, stitch_frames
 from .threads import release
 from .toast import Toast
 
@@ -222,10 +222,11 @@ class ScrollCaptureController(QObject):
 
     @staticmethod
     def _sparse_scroll(a: Image.Image, b: Image.Image) -> bool:
-        """여백이 대부분인 화면이 움직였는지. 깜빡이는 커서나 시계, 오른쪽 스크롤 막대는 세지 않는다."""
+        """여백이 대부분인 화면이 움직였는지. 깜빡이는 커서나 시계, 한자리의 광고, 오른쪽 스크롤 막대는 세지 않는다."""
         changed = np.asarray(ImageChops.difference(a, b).convert("L"))[:, :-SCROLLBAR_PX] > EDGE_THRESHOLD
         return (np.count_nonzero(changed.any(axis=1)) >= MOVED_ROWS_TO_KEEP * changed.shape[0]
-                and np.count_nonzero(changed.any(axis=0)) > SCROLLBAR_PX)
+                and np.count_nonzero(changed.any(axis=0)) > SCROLLBAR_PX
+                and not changed_in_place(a, b))
 
     @staticmethod
     def _pil_to_qimage(img: Image.Image) -> QImage:
