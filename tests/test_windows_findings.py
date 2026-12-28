@@ -1,10 +1,12 @@
 """진짜 Windows에서 써 보고 찾은 문제."""
+import time
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QPoint, QRect
 
-from ssakkimchi import capture_core, hotkeys, region_capture
+from ssakkimchi import capture_core, hotkeys, recording, region_capture
+from test_review_blockers import FFMPEG, needs_ffmpeg
 
 
 @pytest.mark.parametrize("start, end", [((40, 30), (440, 330)), ((440, 330), (40, 30)),
@@ -64,3 +66,31 @@ def test_a_modifier_released_on_the_secure_desktop_is_not_held(qapp, monkeypatch
     listener.mapping["<print_screen>"]()
     assert seen == ["region", "region", "full"]
     manager.stop()
+
+
+def test_dead_hardware_encoders_are_found_while_the_region_is_picked(qapp, monkeypatch):
+    """그래픽 카드 인코더가 없는 PC에서 앱을 켠 뒤 첫 녹화의 앞 1.6초가 빠졌다."""
+    tried = []
+
+    def works(_ffmpeg, encoder):
+        tried.append(encoder)
+        return encoder == "h264_qsv"
+
+    monkeypatch.setattr(recording, "find_ffmpeg", lambda: "ffmpeg.exe")
+    monkeypatch.setattr(recording, "available_encoders", lambda: ("h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "mpeg4"))
+    monkeypatch.setattr(recording, "_encoder_works", works)
+    item = recording.RecordingController()
+    item.check_encoders()
+    item.check_encoders()
+    deadline = time.monotonic() + 5
+    while (len(tried) < 3 or len(item._failed_encoders) < 2) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(tried) == ["h264_amf", "h264_nvenc", "h264_qsv"]
+    assert item._failed_encoders == {"h264_nvenc", "h264_amf"}
+
+
+@needs_ffmpeg
+def test_encoder_check_tells_working_from_broken(monkeypatch):
+    assert recording._encoder_works(str(FFMPEG), "mpeg4")
+    monkeypatch.setattr(recording, "encoder_args", lambda _e: ["-c:v", "no_such_encoder"])
+    assert not recording._encoder_works(str(FFMPEG), "h264_nvenc")
