@@ -397,6 +397,8 @@ def full():
               "sample file/clip", got[1000, 1500], None if clip is None else clip[1000, 1500])
         if clip is not None and clip.shape == got.shape:
             d = np.abs(clip.astype(int) - got)
+            print("   same when moved 3 pixels:", round(float((clip[:, 3:] == got[:, :-3]).all(axis=2).mean()), 4),
+                  round(float((clip[:, :-3] == got[:, 3:]).all(axis=2).mean()), 4))
             print("   difference: max", int(d.max()), "mean", round(float(d.mean()), 3), "where",
                   [int(v) for v in np.argwhere(d.any(axis=2)).min(axis=0)] if d.any() else None)
         b = b or ("" if alpha.min() == 255 else f"투명한 픽셀 {int((alpha < 255).sum())}")
@@ -415,6 +417,8 @@ def window():
         time.sleep(0.5)
         win.click((l + r) // 2, (t + b) // 2)
         got = load(new_file(before))
+        time.sleep(0.3)
+        clip = same(clipboard_image(), got)
         size = got.shape[1::-1] == (r - l, b - t)
         cx, cy = p.x - l, p.y - t
         # 창 모서리가 둥글어 아래쪽 줄은 비교에서 뺀다
@@ -423,7 +427,7 @@ def window():
         open_picker("alt", "3")
         win.press("esc")
         esc = bool(win.wait_for(lambda: not app.overlays(), 3)) and app.files() == before
-    return size and not inside and esc, f"{got.shape[1::-1]} / 창 {(r - l, b - t)} 내용 {inside or '픽셀 같음'} Esc 취소 {esc}"
+    return size and not inside and not clip and esc, f"클립보드 {clip or '같음'} {got.shape[1::-1]} / 창 {(r - l, b - t)} 내용 {inside or '픽셀 같음'} Esc 취소 {esc}"
 
 
 def page_image(width, height, sparse=False):
@@ -491,6 +495,8 @@ def scroll_and_capture(x, y, w, h, notches, pause, step=1, page=None):
     path = new_file(before, "*_scroll_*.png", 60)
     if path is None:
         raise AssertionError("결과 파일이 없음 (취소되었거나 이어 붙이지 못함)")
+    time.sleep(0.3)
+    print("   클립보드와 파일:", same(clipboard_image(), load(path)) or "같음")
     return load(path), path
 
 

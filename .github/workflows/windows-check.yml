@@ -117,7 +117,12 @@ jobs:
         shell: pwsh
         run: |
           $root = if ($env:TARGET -eq 'published-source') { 'published' } else { '.' }
-          python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path(sys.argv[1], 'bin/ffmpeg.exe').resolve(), print)" $root
+          # 받자마자 실행해 본 파일을 러너의 백신이 잠깐 잡고 있으면 옮기지 못한다
+          foreach ($try in 1..3) {
+            python -c "import sys; sys.path.insert(0, 'tools'); from pathlib import Path; from ffmpeg_guard import ensure_ffmpeg; ensure_ffmpeg(Path(sys.argv[1], 'bin/ffmpeg.exe').resolve(), print)" $root
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep 5
+          }
           "FFMPEG=$((Resolve-Path "$root/bin/ffmpeg.exe").Path)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
         env:
           TARGET: ${{ matrix.target }}
