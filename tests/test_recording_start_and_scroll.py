@@ -69,6 +69,33 @@ def test_missing_gpu_encoders_do_not_cost_the_first_seconds(controller, monkeypa
     assert launched == ["h264_mf"]  # 이 PC에서 되는 것부터 쓴다
 
 
+@pytest.mark.parametrize("known", [(), ("h264_nvenc",)])  # 미리 시험해 안 되는 것을 안 인코더
+def test_a_start_that_no_encoder_survives_does_not_blame_the_encoders(controller, monkeypatch, known):
+    """화면이 잠기거나 모니터가 빠져 모두 꺼졌는데 그래픽 카드 인코더를 뒤로 미루면, 다음 녹화부터 mpeg4로 찍힌다."""
+    order = ("h264_nvenc", "h264_qsv", "h264_mf", "mpeg4")
+    launched, broken = [], [True]
+
+    def popen(cmd, **_kwargs):
+        launched.append(cmd[cmd.index("-c:v") + 1])
+        return FakeProcess(1 if broken[0] else None)
+
+    monkeypatch.setattr(recording.subprocess, "Popen", popen)
+    monkeypatch.setattr(recording, "available_encoders", lambda: order)
+    controller._failed_encoders.update(known)
+    failed = []
+    controller.failed.connect(lambda message, _kept: failed.append(message))
+    assert controller.start(recording.RecordRegion(0, 0, 320, 240)) is None
+    for _ in range(len(order)):
+        controller._on_tick()
+    assert sorted(launched) == sorted(order) and len(failed) == 1
+    assert controller._failed_encoders == set(known)
+
+    broken[0] = False
+    launched.clear()
+    assert controller.start(recording.RecordRegion(0, 0, 320, 240)) is None
+    assert launched == ["h264_qsv" if known else "h264_nvenc"]
+
+
 def test_video_on_an_unplugged_drive_stays_on_record(controller, tmp_path):
     controller._open_session("mp4", controller.folder, controller.folder)
     video = controller._mp4_path
