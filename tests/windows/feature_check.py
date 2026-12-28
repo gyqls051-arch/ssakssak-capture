@@ -378,6 +378,29 @@ def dock_click():
     return not bad, f"{got.shape[1::-1]} {bad or '픽셀 같음'}"
 
 
+@feature("도크 단추를 누르고 Esc로 취소한 뒤 마우스를 옮기지 않고 다시 누르기")
+def dock_again():
+    app.click_tool("부분 캡처")
+    first = bool(win.wait_for(app.overlays, 5))
+    time.sleep(0.4)
+    win.press("esc")
+    win.wait_for(lambda: not app.overlays(), 3)
+    time.sleep(2)
+    spot = win.cursor()
+    win.button(2)
+    time.sleep(0.06)
+    win.button(4)
+    again = bool(win.wait_for(app.overlays, 3))
+    moved = None
+    if not again:
+        win.move(spot[0] + 4, spot[1] + 4)
+        time.sleep(0.2)
+        win.click(*spot)
+        moved = bool(win.wait_for(app.overlays, 3))
+    win.press("esc")
+    return first and again, f"처음 {first}, 같은 자리에서 다시 {again}, 조금 움직인 뒤 {moved}"
+
+
 @feature("전체 캡처 (Alt+2)")
 def full():
     with Stage("pattern", X, Y, W, H, PATTERN_PNG):
