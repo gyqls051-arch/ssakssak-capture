@@ -140,6 +140,9 @@ _NAMED_KEYS = {
     "print_screen", "scroll_lock", "pause", "caps_lock", "num_lock", "menu",
 }
 
+# 글을 쓸 때 누르는 키. 혼자(또는 Shift만 함께) 등록하면 타이핑할 때마다 캡처된다.
+_TYPING_KEYS = {"space", "enter", "backspace"}
+
 _QT_TO_PYNPUT_ALIAS = {
     "print": "print_screen",
     "sysreq": "print_screen",
@@ -206,8 +209,13 @@ def pynput_to_qt(combo: str) -> str:
 
 
 def is_registrable(combo: str) -> bool:
-    """전역 단축키로 등록할 수 있는 조합인지. 조합키만 있는 값은 안 된다."""
-    if not (_parse_combo_to_keyset(combo) - _MODIFIERS):
+    """전역 단축키로 등록할 수 있는 조합인지. 조합키만 있는 값은 안 되고,
+    글자·숫자처럼 타이핑에 쓰는 키는 Ctrl/Alt/Win과 함께여야 한다."""
+    keys = combo_keyset(combo)
+    main = keys - _MODIFIERS
+    if not main:
+        return False
+    if not keys & {"ctrl", "alt", "cmd"} and any(len(k) == 1 or k in _TYPING_KEYS for k in main):
         return False
     if _pkb is None:
         return True
