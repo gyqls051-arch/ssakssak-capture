@@ -226,6 +226,15 @@ def find_shift(prev: np.ndarray, nxt: np.ndarray) -> Tuple[str, int, int]:
     return MOVED, best.shift, footer
 
 
+def changed_in_place(prev: Image.Image, nxt: Image.Image) -> bool:
+    """스크롤 없이 한자리만 바뀌었는지. 오른쪽 스크롤 막대는 보지 않는다."""
+    a, b = (np.asarray(x.convert("L"), dtype=np.int16)[:, :-SCROLLBAR_PX] for x in (prev, nxt))
+    if not _is_in_place(np.abs(a - b) <= PIXEL_TOLERANCE, _edges(a) | _edges(b)):
+        return False
+    # 고정된 옆 메뉴 곁에 글이 몇 줄뿐이면 스크롤해도 한자리만 바뀐다. 이동량이 확실하면 스크롤이다.
+    return find_shift(a, b)[0] == STILL
+
+
 def _error(good: int, total: int) -> float:
     bad = total - good
     return 0.0 if bad <= EXACT_ERROR * total else bad / total

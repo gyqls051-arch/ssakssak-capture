@@ -177,3 +177,41 @@ def test_caret_clock_and_scrollbar_are_not_a_scroll(monkeypatch):
     draw.rectangle((1600, 4, 1680, 20), fill="black")       # 시계
     draw.rectangle((1790, 100, 1796, 900), fill=(150, 150, 150))  # 나타났다 사라지는 스크롤 막대
     assert len(scroll_frames(monkeypatch, [page, other] * 300)) == 1
+
+
+@pytest.mark.parametrize("at", [(1200, 420), (1200, 460), (30, 300)], ids=["beside", "two-bands", "over-text"])
+@pytest.mark.parametrize("pitch", [100, 200])
+def test_a_blinking_ad_is_not_a_scroll(monkeypatch, pitch, at):
+    """한자리에서 깜빡이는 작은 광고를 스크롤로 세면, 스크롤을 멈춰도 자동으로 끝나지 않는다."""
+    page = sparse_page(pitch)
+
+    def shot(y, lit):
+        image = page.crop((0, y, 1800, y + 1000))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((*at, at[0] + 119, at[1] + 89), fill="white" if lit else (90, 90, 90), outline="black")
+        return image
+
+    assert len(scroll_frames(monkeypatch, [shot(0, 0), shot(0, 1)] * 300)) == 1
+    steps = range(0, 2001, 100 + pitch // 7)
+    frames = scroll_frames(monkeypatch, [shot(y, i % 2) for i, y in enumerate(steps)]
+                           + [shot(steps[-1], 0), shot(steps[-1], 1)] * 300)
+    assert len(frames) == len(steps)
+
+
+def test_the_last_lines_beside_a_fixed_menu_are_scrolled_to_the_end(monkeypatch):
+    """화면에 글이 몇 줄만 남으면 스크롤해도 한자리만 바뀐 것처럼 보인다. 그래도 끝까지 담는다."""
+    page = Image.new("RGB", (1800, 2400), "white")
+    draw = ImageDraw.Draw(page)
+    rng = random.Random(1)
+    for y in (*range(30, 1300, 60), 1700, 1725, 2380):
+        for x in range(400, 560, 8):
+            draw.rectangle((x, y + rng.randrange(6), x + 2, y + 8 + rng.randrange(8)), fill="black")
+
+    def shot(y):
+        image = page.crop((0, y, 1800, y + 1000))
+        for top in range(40, 940, 30):
+            ImageDraw.Draw(image).rectangle((20, top, 120, top + 10), fill="black")
+        return image
+
+    result = stitch_frames(scroll_frames(monkeypatch, [shot(y) for y in (*range(0, 1400, 60), 1400)]))
+    assert result is not None and result.complete and result.image.height == page.height
