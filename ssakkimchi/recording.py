@@ -693,6 +693,10 @@ class RecordingController(QObject):
     def is_converting(self) -> bool:
         return self._gif_worker is not None
 
+    def last_encoder(self) -> str:
+        """이번 실행에서 마지막 녹화가 쓴 인코더. 녹화한 적이 없으면 빈 글자."""
+        return self._encoder
+
     def start(self, region: RecordRegion, mode: str = "mp4") -> Optional[str]:
         if self.is_active():
             return "이미 녹화 중"

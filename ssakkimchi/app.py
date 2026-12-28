@@ -605,7 +605,7 @@ class SsakKimchiApp:
 
     def show_about_dialog(self) -> None:
         """버전 + 진단 정보 + 로그 폴더 바로가기."""
-        diag = collect_diagnostics()
+        diag = collect_diagnostics(self._recorder.last_encoder())
         msg = ui.MessageBox("정보 / 진단", version_string(), diag, self._settings_dialog)
         copy_btn = msg.addButton("진단 정보 복사", QMessageBox.ActionRole)
         open_logs_btn = msg.addButton("로그 폴더 열기", QMessageBox.ActionRole)

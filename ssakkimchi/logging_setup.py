@@ -158,20 +158,29 @@ def _install_qt_handler(root: logging.Logger) -> None:
         pass
 
 
-def collect_diagnostics() -> str:
-    """진단 텍스트: 클립보드로 복사하거나 친구 디버깅 시 사용."""
+def collect_diagnostics(last_encoder: str = "") -> str:
+    """진단 텍스트: 클립보드로 복사하거나 친구 디버깅 시 사용.
+    last_encoder는 이번 실행에서 마지막 녹화가 쓴 인코더. 없으면 시도할 순서를 적는다."""
     import platform
+    try:
+        from .settings import get_captures_dir
+        captures = str(get_captures_dir())
+    except Exception as exc:
+        captures = f"unavailable ({exc})"
     lines = [
         f"OS: {platform.platform()}",
         f"Python: {platform.python_version()} ({sys.executable})",
         f"Frozen: {getattr(sys, 'frozen', False)}",
         f"Log: {log_file_path()}",
-        f"Captures: {user_root() / 'captures'}",
+        f"Captures: {captures}",
     ]
     try:
-        from .ffmpeg_runtime import find_ffmpeg, detect_best_encoder
+        from .ffmpeg_runtime import available_encoders, find_ffmpeg
         lines.append(f"ffmpeg: {find_ffmpeg()}")
-        lines.append(f"encoder: {detect_best_encoder()}")
+        if last_encoder:
+            lines.append(f"encoder: {last_encoder} (last recording)")
+        else:
+            lines.append(f"encoder candidates: {', '.join(available_encoders()) or None}")
     except Exception as exc:
         lines.append(f"ffmpeg probe failed: {exc}")
     try:
