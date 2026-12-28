@@ -3,13 +3,14 @@ from typing import List, Optional
 from PySide6.QtCore import QObject, QRect, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QImage
 
+import numpy as np
 from PIL import Image, ImageChops, ImageStat
 
 import mss
 
 from .coords import logical_to_physical_rect
 from .logging_setup import get_logger
-from .stitch import stitch_frames
+from .stitch import EDGE_THRESHOLD, SCROLLBAR_PX, changed_in_place, stitch_frames
 from .threads import release
 from .toast import Toast
 
@@ -25,6 +26,7 @@ CAPTURE_INTERVAL_MS = 180
 MAX_FRAMES = 120
 IDLE_FRAMES_TO_STOP = 12
 MIN_DIFF_TO_KEEP = 1.2
+MOVED_ROWS_TO_KEEP = 0.08  # 거의 빈 화면은 평균 차이가 작아도 바뀐 줄이 이만큼이면 스크롤로 본다
 WAIT_FOR_SCROLL_FRAMES = 166  # 첫 스크롤을 약 30초 기다린다
 NO_SCROLL = "스크롤이 없어 캡처를 취소했습니다"
 NOT_JOINED = "스크롤한 화면을 이어 붙이지 못했습니다 · 다시 캡처해 주세요"
@@ -187,7 +189,7 @@ class ScrollCaptureController(QObject):
         if self._frames:
             last = self._frames[-1]
             diff_score = self._diff_score(last, new_frame)
-            if diff_score < MIN_DIFF_TO_KEEP:
+            if diff_score < MIN_DIFF_TO_KEEP and not self._sparse_scroll(last, new_frame):
                 self._idle_count += 1
                 # 첫 스크롤 전에는 안내를 읽는 중일 수 있으므로 오래 기다린다.
                 scrolled = len(self._frames) > 1
@@ -219,8 +221,16 @@ class ScrollCaptureController(QObject):
         return ImageStat.Stat(ImageChops.difference(a, b).convert("L")).mean[0]
 
     @staticmethod
+    def _sparse_scroll(a: Image.Image, b: Image.Image) -> bool:
+        """여백이 대부분인 화면이 움직였는지. 깜빡이는 커서나 시계, 한자리의 광고, 오른쪽 스크롤 막대는 세지 않는다."""
+        changed = np.asarray(ImageChops.difference(a, b).convert("L"))[:, :-SCROLLBAR_PX] > EDGE_THRESHOLD
+        return (np.count_nonzero(changed.any(axis=1)) >= MOVED_ROWS_TO_KEEP * changed.shape[0]
+                and np.count_nonzero(changed.any(axis=0)) > SCROLLBAR_PX
+                and not changed_in_place(a, b))
+
+    @staticmethod
     def _pil_to_qimage(img: Image.Image) -> QImage:
         rgba = img.convert("RGBA")
         data = rgba.tobytes("raw", "BGRA")
-        qimg = QImage(data, rgba.width, rgba.height, rgba.width * 4, QImage.Format_ARGB32)
+        qimg = QImage(data, rgba.width, rgba.height, rgba.width * 4, QImage.Format_RGB32)
         return qimg.copy()

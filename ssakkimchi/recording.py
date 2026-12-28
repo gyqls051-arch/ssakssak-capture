@@ -59,6 +59,8 @@ RECORDING_FPS = 30
 STOP_TIMEOUT_S = 30
 CHECK_TIMEOUT_S = 300
 WORKER_STOP_MS = 3000
+START_CHECK_MS = 100
+HARDWARE_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
 
 
 def _ascii_workspace_if_needed(target_dir: Path) -> Optional[Path]:
@@ -188,6 +190,26 @@ def _progress_seconds(output: bytes) -> float:
     return seconds
 
 
+def _encoder_works(ffmpeg: str, encoder: str) -> bool:
+    """이 PC에서 인코더가 실제로 열리는지. ffmpeg 목록에는 그래픽 카드가 없어도 이름이 나온다. 모르면 True."""
+    try:
+        proc = subprocess.Popen(
+            [ffmpeg, "-v", "quiet", "-nostdin", "-f", "lavfi", "-i", "color=black:s=640x360:r=30",
+             "-frames:v", "5", *encoder_args(encoder), "-f", "null", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=_creation_flags(),
+        )
+    except OSError:
+        return True
+    _job_assign_pid(proc.pid)
+    try:
+        return proc.wait(timeout=10) == 0
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        return True
+
+
 def _same_length(a: float, b: float) -> bool:
     return a > 0 and b > 0 and abs(a - b) <= 0.25
 
@@ -200,6 +222,14 @@ def _video_state(path: Path) -> str:
     expected = _mp4_seconds(path)
     whole = expected and _same_length(expected, _readable_seconds(path))
     return "whole" if whole else "partial"
+
+
+def _check_limit(path: Path) -> float:
+    """확인이 멈춘 것으로 볼 시간. 몇 시간짜리 녹화는 5분 안에 다 읽지 못하므로 크기만큼 늘린다."""
+    try:
+        return max(CHECK_TIMEOUT_S, path.stat().st_size / 1_000_000)
+    except OSError:
+        return CHECK_TIMEOUT_S
 
 
 def _run_check(*args: str) -> Optional[bytes]:
@@ -215,7 +245,7 @@ def _run_check(*args: str) -> Optional[bytes]:
     # 앱이 꺼지면 함께 끝나야 다음 실행이 같은 파일을 다시 묶을 때 겹치지 않는다.
     _job_assign_pid(proc.pid)
     try:
-        out, _ = proc.communicate(timeout=CHECK_TIMEOUT_S)
+        out, _ = proc.communicate(timeout=_check_limit(Path(args[args.index("-i") + 1])))
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
@@ -661,6 +691,13 @@ class RecordingController(QObject):
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
         self._tick.timeout.connect(self._on_tick)
+        # 시작하자마자 꺼진 인코더를 1초 시계까지 기다리면 그동안의 화면이 빠진다.
+        self._start_check = QTimer(self)
+        self._start_check.setInterval(START_CHECK_MS)
+        self._start_check.timeout.connect(self._on_start_check)
+        self._failed_encoders: set[str] = set()  # 이 PC에서 시작하지 못한 인코더. 다음 녹화에서는 뒤로 미룬다
+        self._died_at_start: set[str] = set()    # 그중 이번 시작에서 꺼진 것. 모두 꺼지면 인코더 탓이 아니므로 되돌린다
+        self._encoders_checked = False
         self._async_done.connect(self._on_async_stop_complete)
 
     def recover_leftovers(self) -> None:
@@ -693,6 +730,29 @@ class RecordingController(QObject):
     def is_converting(self) -> bool:
         return self._gif_worker is not None
 
+    def last_encoder(self) -> str:
+        """이번 실행에서 마지막 녹화가 쓴 인코더. 녹화한 적이 없으면 빈 글자."""
+        return self._encoder
+
+    def check_encoders(self) -> None:
+        """영역을 고르는 동안 하드웨어 인코더를 시험해, 첫 녹화의 앞부분이 빠지지 않게 한다. 앱을 켠 뒤 한 번만."""
+        if self._encoders_checked:
+            return
+        self._encoders_checked = True
+
+        def check(ffmpeg: str, encoder: str) -> None:
+            if not _encoder_works(ffmpeg, encoder):
+                log.info("encoder does not work on this PC: %s", encoder)
+                self._failed_encoders.add(encoder)
+
+        def check_all() -> None:
+            ffmpeg = find_ffmpeg()
+            for encoder in available_encoders() if ffmpeg else ():
+                if encoder in HARDWARE_ENCODERS:
+                    threading.Thread(target=check, args=(ffmpeg, encoder), name=f"check-{encoder}", daemon=True).start()
+
+        threading.Thread(target=check_all, name="check-encoders", daemon=True).start()
+
     def start(self, region: RecordRegion, mode: str = "mp4") -> Optional[str]:
         if self.is_active():
             return "이미 녹화 중"
@@ -701,7 +761,8 @@ class RecordingController(QObject):
             return "ffmpeg.exe를 찾지 못함\n(~/.ssakkimchi/bin/ffmpeg.exe 에 두거나 PATH 등록)"
         # 사용 가능한 인코더 전부를 후보 큐로 — 첫 후보가 시작 직후 죽으면
         # _on_tick이 다음 후보로 자동 재시도한다.
-        self._encoders = list(available_encoders()) or ["mpeg4"]
+        self._encoders = sorted(available_encoders(), key=self._failed_encoders.__contains__) or ["mpeg4"]
+        self._died_at_start = set()
         self._mode = mode
         self._region = region
         self._earlier, self.earlier_videos = [], []
@@ -735,6 +796,7 @@ class RecordingController(QObject):
 
         self._elapsed = 0
         self._tick.start()
+        self._start_check.start()
         self.started.emit()
         return None
 
@@ -753,9 +815,11 @@ class RecordingController(QObject):
             raise
 
     def _close_session(self, *left: Path) -> None:
-        """결과를 사용자에게 넘겼다. 최종 이름으로 옮기지 못한 파일(left)은 다음 실행 때 다시 옮긴다."""
+        """결과를 사용자에게 넘겼다. 최종 이름으로 옮기지 못한 파일(left)은 다음 실행 때 다시 옮긴다.
+
+        폴더째 보이지 않으면 뽑힌 드라이브일 수 있으므로 기록을 남긴다."""
         waiting = [p for p in dict.fromkeys((*left, *self._session.files))
-                   if self._session.owns(p) and p.exists()]
+                   if self._session.owns(p) and (p.exists() or not p.parent.exists())]
         if waiting:
             self._session.files, self._session.temps = waiting, []
             journal.save(self._session)
@@ -805,6 +869,12 @@ class RecordingController(QObject):
         _job_assign_pid(self._proc.pid)
         return None
 
+    def _on_start_check(self) -> None:
+        if self._proc is None or self._stopping or self._elapsed >= 2:
+            self._start_check.stop()
+        elif self._proc.poll() is not None:
+            self._on_tick()
+
     def _on_tick(self) -> None:
         if self._proc is None or self._stopping:
             return
@@ -815,12 +885,17 @@ class RecordingController(QObject):
             # 시작 직후 사망 = 인코더 초기화 실패 가능성 → 남은 후보로 자동 재시도.
             # 그 뒤의 사망은 이미 녹화한 내용이 있으므로 그냥 실패 처리.
             if self._elapsed < 2 and self._encoders:
+                if self._encoder not in self._failed_encoders:
+                    self._failed_encoders.add(self._encoder)
+                    self._died_at_start.add(self._encoder)
                 ffmpeg = find_ffmpeg()
                 if ffmpeg and self._mp4_path is not None and self._use_a_fresh_file():
                     nxt = self._encoders.pop(0)
                     log.info("retrying with fallback encoder: %s", nxt)
                     if self._launch(ffmpeg, nxt) is None:
                         return
+            if self._elapsed < 2:
+                self._failed_encoders -= self._died_at_start
             self._tick.stop()
             self._fail(f"녹화가 비정상 종료됨 (rc={rc}, 인코더={self._encoder})")
             return

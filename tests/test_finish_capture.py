@@ -124,7 +124,7 @@ def test_duplicate_hotkeys_are_refused_not_silently_overwritten(qapp, monkeypatc
     listeners = []
 
     class Listener:
-        def __init__(self, mapping):
+        def __init__(self, mapping, **_options):
             self.mapping = mapping
             listeners.append(self)
 
@@ -148,7 +148,7 @@ def test_same_keys_in_another_order_are_still_a_duplicate(qapp, monkeypatch):
     listeners = []
 
     class Listener:
-        def __init__(self, mapping):
+        def __init__(self, mapping, **_options):
             self.mapping = mapping
             listeners.append(self)
 

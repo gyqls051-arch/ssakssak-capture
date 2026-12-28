@@ -180,7 +180,7 @@ class Dock(QWidget):
         DockItem("window", "window", "창 캡처", "선택한 창만 깔끔하게"),
         DockItem("scroll", "scroll", "스크롤 캡처", "긴 페이지를 이어붙여서"),
         DockItem("__sep__", ""),
-        DockItem("record", "record", "화면 녹화", "드래그한 영역을 MP4로 녹화", checkable=True),
+        DockItem("record", "record", "화면 녹화", "드래그한 영역을 MP4로 녹화 · 소리 없음", checkable=True),
         DockItem("gif", "gif", "GIF 녹화", "짧은 동작을 부드러운 GIF로", checkable=True),
         DockItem("__sep__", ""),
         DockItem("color", "color", "색 추출", "화면 어디서든 픽셀 컬러", checkable=True),

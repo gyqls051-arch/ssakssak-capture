@@ -206,6 +206,7 @@ class SsakKimchiApp:
     _quit_prompt_open = False
     _settings_dialog = None
     _guide_dialog = None
+    _hotkey_dialog_open = False
 
     def _save_data(self) -> bool:
         """설정 저장. 실패해도 앱은 계속 쓰고, 다음 실행에 남지 않는다고 알린다."""
@@ -604,7 +605,7 @@ class SsakKimchiApp:
 
     def show_about_dialog(self) -> None:
         """버전 + 진단 정보 + 로그 폴더 바로가기."""
-        diag = collect_diagnostics()
+        diag = collect_diagnostics(self._recorder.last_encoder())
         msg = ui.MessageBox("정보 / 진단", version_string(), diag, self._settings_dialog)
         copy_btn = msg.addButton("진단 정보 복사", QMessageBox.ActionRole)
         open_logs_btn = msg.addButton("로그 폴더 열기", QMessageBox.ActionRole)
@@ -685,6 +686,13 @@ class SsakKimchiApp:
         if action in ("record", "gif") and self._recorder.is_active():
             self._stop_recording()
             return
+        # 설정 창에서 키를 눌러 보는 중이다. 여기서 캡처를 열면 모달 창에 막혀 조작할 수 없다.
+        if self._hotkey_dialog_open:
+            return
+        # 설정·진단·업데이트 창도 모달이라 고르는 화면이 뜨면 화면만 덮고 눌리지 않는다. 고를 것이 없는 전체 캡처는 된다.
+        if action != "full" and QApplication.activeModalWidget() is not None:
+            Toast.show_text("열려 있는 창을 닫은 뒤 다시 해 주세요", duration_ms=2600)
+            return
         handler = {
             "region": self.start_region_capture,
             "full": self.start_full_capture,
@@ -708,7 +716,12 @@ class SsakKimchiApp:
     def open_hotkey_dialog(self) -> None:
         current = dict(self._current_hotkey_bindings())
         dlg = HotkeyDialog(current, self._settings_dialog)
-        if dlg.exec() != HotkeyDialog.Accepted:
+        self._hotkey_dialog_open = True
+        try:
+            accepted = dlg.exec() == HotkeyDialog.Accepted
+        finally:
+            self._hotkey_dialog_open = False
+        if not accepted:
             return
         new_bindings = dlg.result_bindings()
         settings = self._data.setdefault("settings", {})
@@ -1104,6 +1117,7 @@ class SsakKimchiApp:
         if self._color_active:
             self._stop_color_pick()
         self._record_mode = mode
+        self._recorder.check_encoders()
         self._hide_dock_for_capture()
         Toast.show_text(hint, duration_ms=1800)
         QTimer.singleShot(160, lambda om=overlay_mode: self._begin_shared_overlay(om))

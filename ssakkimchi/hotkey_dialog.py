@@ -181,7 +181,8 @@ class HotkeyDialog(ui.Dialog):
                 "저장하지 않았습니다",
                 "전역 단축키로 등록할 수 없는 키가 있습니다.\n\n"
                 + "\n".join(f"• {self._label_for(a)} → {pynput_to_qt(bindings[a])}" for a in invalid)
-                + "\n\n✗ 표시된 줄을 다른 키로 바꾸거나 비워 주세요.",
+                + "\n\n✗ 표시된 줄을 다른 키로 바꾸거나 비워 주세요.\n"
+                "글자, 숫자, Space 같은 키는 Ctrl, Alt, Win 중 하나와 함께 써야 합니다.",
             )
             return
         conflicts = self._find_conflicts(bindings)

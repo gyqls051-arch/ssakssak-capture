@@ -1,3 +1,4 @@
+import ctypes
 from typing import Dict, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -19,19 +20,6 @@ _KEY_ALIASES = {
     "shift_l": "shift", "shift_r": "shift",
     "cmd_l": "cmd", "cmd_r": "cmd",
 }
-
-
-def _pynput_key_to_name(key) -> Optional[str]:
-    if key is None:
-        return None
-    try:
-        if hasattr(key, "name") and key.name:
-            return _KEY_ALIASES.get(key.name.lower(), key.name.lower())
-        if hasattr(key, "char") and key.char:
-            return key.char.lower()
-    except Exception:
-        pass
-    return None
 
 
 def split_combo(combo: str) -> list:
@@ -80,8 +68,8 @@ class HotkeyTester(QObject):
 
     def __init__(self, target_combo: str, timeout_ms: int = 5000) -> None:
         super().__init__()
-        self._target = _parse_combo_to_keyset(target_combo)
-        self._pressed: set = set()
+        self._combo = target_combo
+        self._hotkey = None
         self._matched = False
         self._listener = None
         self._timer = QTimer(self)
@@ -90,10 +78,12 @@ class HotkeyTester(QObject):
         self._timer.timeout.connect(self._on_timeout)
 
     def start(self) -> bool:
-        if _pkb is None or not self._target:
+        if _pkb is None or not self._combo:
             self.result.emit(False)
             return False
         try:
+            # 실제 등록(GlobalHotKeys)과 같은 방식으로 비교한다.
+            self._hotkey = _pkb.HotKey(_pkb.HotKey.parse(self._combo), self._on_match)
             self._listener = _pkb.Listener(
                 on_press=self._on_press,
                 on_release=self._on_release,
@@ -109,19 +99,22 @@ class HotkeyTester(QObject):
         self._stop_quietly()
 
     def _on_press(self, key) -> None:
-        name = _pynput_key_to_name(key)
-        if not name:
-            return
-        self._pressed.add(name)
-        if not self._matched and self._target.issubset(self._pressed):
-            self._matched = True
-            self._stop_quietly()
-            self.result.emit(True)
+        # Ctrl+S의 S는 제어 문자로 들어온다. canonical이 원래 글자로 되돌린다.
+        listener = self._listener
+        if listener is not None:
+            self._hotkey.press(listener.canonical(key))
 
     def _on_release(self, key) -> None:
-        name = _pynput_key_to_name(key)
-        if name and name in self._pressed:
-            self._pressed.discard(name)
+        listener = self._listener
+        if listener is not None:
+            self._hotkey.release(listener.canonical(key))
+
+    def _on_match(self) -> None:
+        if self._matched:
+            return
+        self._matched = True
+        self._stop_quietly()
+        self.result.emit(True)
 
     def _on_timeout(self) -> None:
         if not self._matched:
@@ -147,6 +140,9 @@ _NAMED_KEYS = {
     "home", "end", "page_up", "page_down", "insert",
     "print_screen", "scroll_lock", "pause", "caps_lock", "num_lock", "menu",
 }
+
+# 글을 쓸 때 누르는 키. 혼자(또는 Shift만 함께) 등록하면 타이핑할 때마다 캡처된다.
+_TYPING_KEYS = {"space", "enter", "backspace"}
 
 _QT_TO_PYNPUT_ALIAS = {
     "print": "print_screen",
@@ -214,8 +210,13 @@ def pynput_to_qt(combo: str) -> str:
 
 
 def is_registrable(combo: str) -> bool:
-    """전역 단축키로 등록할 수 있는 조합인지. 조합키만 있는 값은 안 된다."""
-    if not (_parse_combo_to_keyset(combo) - _MODIFIERS):
+    """전역 단축키로 등록할 수 있는 조합인지. 조합키만 있는 값은 안 되고,
+    글자·숫자처럼 타이핑에 쓰는 키는 Ctrl/Alt/Win과 함께여야 한다."""
+    keys = combo_keyset(combo)
+    main = keys - _MODIFIERS
+    if not main:
+        return False
+    if not keys & {"ctrl", "alt", "cmd"} and any(len(k) == 1 or k in _TYPING_KEYS for k in main):
         return False
     if _pkb is None:
         return True
@@ -224,6 +225,16 @@ def is_registrable(combo: str) -> bool:
         return True
     except Exception:
         return False
+
+
+_MODIFIER_VKS = {"ctrl": (0x11, 0xA2, 0xA3), "shift": (0x10, 0xA0, 0xA1), "alt": (0x12, 0xA4, 0xA5), "cmd": (0x5B, 0x5C)}
+_KEY_DOWN_MESSAGES = (0x0100, 0x0104)  # WM_KEYDOWN, WM_SYSKEYDOWN
+
+
+def _modifiers_down() -> set:
+    """지금 키보드에서 정말 눌려 있는 조합키."""
+    state = ctypes.windll.user32.GetAsyncKeyState
+    return {name for name, vks in _MODIFIER_VKS.items() if any(state(vk) & 0x8000 for vk in vks)}
 
 
 class HotkeyManager(QObject):
@@ -235,6 +246,7 @@ class HotkeyManager(QObject):
         self.rejected: list = []  # 마지막 start()에서 등록하지 못한 동작
         self.duplicates: list = []  # 그중 같은 조합을 여러 동작에 쓴 조합
         self.registered: Dict[str, str] = {}  # 지금 작동하는 동작 → 조합
+        self._held: Optional[set] = None  # 마지막 키를 누른 순간 정말 눌려 있던 조합키
 
     def start(self, bindings: Dict[str, str]) -> bool:
         """전역 핫키 등록. 하나라도 등록되면 True.
@@ -270,13 +282,13 @@ class HotkeyManager(QObject):
                 log.warning("invalid hotkey %r for %s — skipped", combo, action)
                 self.rejected.append(action)
                 continue
-            mapping[combo] = self._make_emitter(action)
+            mapping[combo] = self._make_emitter(action, combo)
             actions[action] = combo
         if not mapping:
             log.warning("no valid hotkey bindings to register")
             return False
         try:
-            self._listener = _pkb.GlobalHotKeys(mapping)
+            self._listener = _pkb.GlobalHotKeys(mapping, win32_event_filter=self._note_held)
             self._listener.start()
         except Exception:
             log.exception("GlobalHotKeys start failed")
@@ -297,7 +309,17 @@ class HotkeyManager(QObject):
                 pass
             self._listener = None
 
-    def _make_emitter(self, action: str):
+    def _note_held(self, msg, data) -> bool:
+        if msg in _KEY_DOWN_MESSAGES:
+            pressed = {name for name, vks in _MODIFIER_VKS.items() if data.vkCode in vks}
+            self._held = _modifiers_down() | pressed  # 지금 누르는 키는 아직 눌린 상태로 나오지 않는다
+        return True
+
+    def _make_emitter(self, action: str, combo: str):
+        needed = combo_keyset(combo) & _MODIFIERS
+
         def _emit():
-            self.triggered.emit(action)
+            # Ctrl+Alt+Del 같은 보안 화면에서 뗀 키는 알림이 오지 않아 pynput은 계속 눌린 줄 안다.
+            if self._held is None or needed <= self._held:
+                self.triggered.emit(action)
         return _emit
