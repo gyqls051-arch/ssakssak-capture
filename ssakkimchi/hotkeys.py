@@ -1,3 +1,4 @@
+import ctypes
 from typing import Dict, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -226,6 +227,16 @@ def is_registrable(combo: str) -> bool:
         return False
 
 
+_MODIFIER_VKS = {"ctrl": (0x11, 0xA2, 0xA3), "shift": (0x10, 0xA0, 0xA1), "alt": (0x12, 0xA4, 0xA5), "cmd": (0x5B, 0x5C)}
+_KEY_DOWN_MESSAGES = (0x0100, 0x0104)  # WM_KEYDOWN, WM_SYSKEYDOWN
+
+
+def _modifiers_down() -> set:
+    """지금 키보드에서 정말 눌려 있는 조합키."""
+    state = ctypes.windll.user32.GetAsyncKeyState
+    return {name for name, vks in _MODIFIER_VKS.items() if any(state(vk) & 0x8000 for vk in vks)}
+
+
 class HotkeyManager(QObject):
     triggered = Signal(str)
 
@@ -235,6 +246,7 @@ class HotkeyManager(QObject):
         self.rejected: list = []  # 마지막 start()에서 등록하지 못한 동작
         self.duplicates: list = []  # 그중 같은 조합을 여러 동작에 쓴 조합
         self.registered: Dict[str, str] = {}  # 지금 작동하는 동작 → 조합
+        self._held: Optional[set] = None  # 마지막 키를 누른 순간 정말 눌려 있던 조합키
 
     def start(self, bindings: Dict[str, str]) -> bool:
         """전역 핫키 등록. 하나라도 등록되면 True.
@@ -270,13 +282,13 @@ class HotkeyManager(QObject):
                 log.warning("invalid hotkey %r for %s — skipped", combo, action)
                 self.rejected.append(action)
                 continue
-            mapping[combo] = self._make_emitter(action)
+            mapping[combo] = self._make_emitter(action, combo)
             actions[action] = combo
         if not mapping:
             log.warning("no valid hotkey bindings to register")
             return False
         try:
-            self._listener = _pkb.GlobalHotKeys(mapping)
+            self._listener = _pkb.GlobalHotKeys(mapping, win32_event_filter=self._note_held)
             self._listener.start()
         except Exception:
             log.exception("GlobalHotKeys start failed")
@@ -297,7 +309,17 @@ class HotkeyManager(QObject):
                 pass
             self._listener = None
 
-    def _make_emitter(self, action: str):
+    def _note_held(self, msg, data) -> bool:
+        if msg in _KEY_DOWN_MESSAGES:
+            pressed = {name for name, vks in _MODIFIER_VKS.items() if data.vkCode in vks}
+            self._held = _modifiers_down() | pressed  # 지금 누르는 키는 아직 눌린 상태로 나오지 않는다
+        return True
+
+    def _make_emitter(self, action: str, combo: str):
+        needed = combo_keyset(combo) & _MODIFIERS
+
         def _emit():
-            self.triggered.emit(action)
+            # Ctrl+Alt+Del 같은 보안 화면에서 뗀 키는 알림이 오지 않아 pynput은 계속 눌린 줄 안다.
+            if self._held is None or needed <= self._held:
+                self.triggered.emit(action)
         return _emit

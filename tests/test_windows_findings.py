@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QPoint, QRect
 
-from ssakkimchi import capture_core, region_capture
+from ssakkimchi import capture_core, hotkeys, region_capture
 
 
 @pytest.mark.parametrize("start, end", [((40, 30), (440, 330)), ((440, 330), (40, 30)),
@@ -22,3 +22,45 @@ def test_screen_pixels_are_opaque(monkeypatch):
     assert not image.hasAlphaChannel()
     color = image.pixelColor(1, 1)
     assert (color.red(), color.green(), color.blue(), color.alpha()) == (30, 20, 10, 255)
+
+
+
+def test_a_modifier_released_on_the_secure_desktop_is_not_held(qapp, monkeypatch):
+    """Ctrl+Alt+Del 화면에서 뗀 Alt는 pynput에 전해지지 않는다. 그 뒤 1만 눌러도 캡처가 열렸다."""
+    made = []
+
+    class Listener:
+        def __init__(self, mapping, win32_event_filter):
+            self.mapping, self.filter = mapping, win32_event_filter
+            made.append(self)
+
+        def start(self):
+            pass
+
+        stop = start
+
+    monkeypatch.setattr(hotkeys._pkb, "GlobalHotKeys", Listener)
+    down = set()
+    monkeypatch.setattr(hotkeys, "_modifiers_down", lambda: set(down))
+    manager, seen = hotkeys.HotkeyManager(), []
+    manager.triggered.connect(seen.append)
+    assert manager.start({"region": "<alt>+1", "full": "<print_screen>"})
+    listener = made[0]
+
+    def press(vk, message=0x0104):
+        assert listener.filter(message, SimpleNamespace(vkCode=vk)) is True
+
+    press(0x31, 0x0100)  # pynput은 Alt가 아직 눌린 줄 알고 Alt+1을 알린다
+    listener.mapping["<alt>+1"]()
+    assert seen == []
+    down.add("alt")
+    press(0x31)
+    down.clear()  # 처리하기 전에 Alt를 떼도 누른 순간을 기준으로 한다
+    press(0x31, 0x0105)
+    listener.mapping["<alt>+1"]()
+    press(0xA4)  # 1을 누른 채 Alt를 나중에 눌러도 된다
+    listener.mapping["<alt>+1"]()
+    press(0x2C, 0x0100)
+    listener.mapping["<print_screen>"]()
+    assert seen == ["region", "region", "full"]
+    manager.stop()
