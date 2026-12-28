@@ -764,9 +764,11 @@ class RecordingController(QObject):
             raise
 
     def _close_session(self, *left: Path) -> None:
-        """결과를 사용자에게 넘겼다. 최종 이름으로 옮기지 못한 파일(left)은 다음 실행 때 다시 옮긴다."""
+        """결과를 사용자에게 넘겼다. 최종 이름으로 옮기지 못한 파일(left)은 다음 실행 때 다시 옮긴다.
+
+        폴더째 보이지 않으면 뽑힌 드라이브일 수 있으므로 기록을 남긴다."""
         waiting = [p for p in dict.fromkeys((*left, *self._session.files))
-                   if self._session.owns(p) and p.exists()]
+                   if self._session.owns(p) and (p.exists() or not p.parent.exists())]
         if waiting:
             self._session.files, self._session.temps = waiting, []
             journal.save(self._session)

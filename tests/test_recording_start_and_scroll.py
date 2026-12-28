@@ -61,3 +61,23 @@ def test_missing_gpu_encoders_do_not_cost_the_first_seconds(controller, monkeypa
     launched.clear()
     assert controller.start(recording.RecordRegion(0, 0, 320, 240)) is None
     assert launched == ["h264_mf"]  # 이 PC에서 되는 것부터 쓴다
+
+
+def test_video_on_an_unplugged_drive_stays_on_record(controller, tmp_path):
+    controller._open_session("mp4", controller.folder, controller.folder)
+    video = controller._mp4_path
+    video.write_bytes(b"x" * 100)
+    controller.folder.rename(tmp_path / "unplugged")
+    failed = []
+    controller.failed.connect(lambda message, kept: failed.append(kept))
+    controller._fail("녹화가 비정상 종료됨")
+    assert failed == [None]
+    session, = journal.load()  # 다시 꽂으면 다음 실행이 찾아 정리한다
+    assert session.files == [video]
+
+
+def test_nothing_is_left_on_record_when_the_file_was_removed(controller):
+    controller._open_session("mp4", controller.folder, controller.folder)
+    controller._mp4_path.unlink()
+    controller._fail("녹화가 비정상 종료됨")
+    assert journal.load() == []
