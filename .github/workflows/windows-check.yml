@@ -98,6 +98,7 @@ jobs:
           if (-not $sums.Contains($hash)) { throw "SHA-256 is not in SHA256SUMS.txt: $sums" }
           python tests/windows/install_check.py "$env:RUNNER_TEMP/Setup_SsakKimchiCapture.exe"
           Write-Output "install check rc=$LASTEXITCODE"
+          $global:LASTEXITCODE = 0
           $app = "$env:LOCALAPPDATA/Programs/싹싹김치 캡처"
           "FFMPEG=$app/_internal/bin/ffmpeg.exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Fetch the pinned ffmpeg
@@ -114,10 +115,11 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          $command = switch ($env:TARGET) {
-            'published' { , "$env:LOCALAPPDATA/Programs/싹싹김치 캡처/싹싹김치 캡처.exe" }
-            'published-source' { 'python', (Resolve-Path 'published/main.py').Path }
-            default { 'python', (Resolve-Path 'main.py').Path }
+          python tests/windows/run_app.py --show
+          if ($env:TARGET -eq 'published') {
+            python tests/windows/feature_check.py --ffmpeg $env:FFMPEG --dock -- "$env:LOCALAPPDATA/Programs/싹싹김치 캡처/싹싹김치 캡처.exe"
+          } else {
+            $main = if ($env:TARGET -eq 'published-source') { 'published/main.py' } else { 'main.py' }
+            python tests/windows/feature_check.py --ffmpeg $env:FFMPEG -- python (Resolve-Path 'tests/windows/run_app.py').Path (Resolve-Path $main).Path
           }
-          python tests/windows/feature_check.py --ffmpeg $env:FFMPEG -- @command
           exit $LASTEXITCODE

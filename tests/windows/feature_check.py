@@ -1,6 +1,7 @@
 """앱을 켜 두고 진짜 단축키와 마우스로 간판 기능을 써 본 뒤, 나온 파일과 클립보드를 정답과 비교한다.
 
-사용법: python feature_check.py --ffmpeg <ffmpeg.exe> -- <앱 실행 명령...>"""
+사용법: python feature_check.py --ffmpeg <ffmpeg.exe> [--dock] -- <앱 실행 명령...>
+--dock: 단축키 대신 도크 단추를 누른다(설치판은 시험이 보낸 키를 단축키로 받지 않는다)."""
 import ctypes
 import io
 import json
@@ -26,6 +27,9 @@ HERE = Path(__file__).resolve().parent
 cut = sys.argv.index("--")
 FFMPEG = sys.argv[sys.argv.index("--ffmpeg") + 1]
 COMMAND = sys.argv[cut + 1:]
+DOCK = "--dock" in sys.argv[:cut]
+TOOLS = {"1": "부분 캡처", "2": "전체 캡처", "3": "창 캡처", "4": "스크롤 캡처", "5": "색 추출", "6": "거리 측정",
+         "7": "OCR", "8": "화면 녹화", "9": "GIF 녹화"}
 ONLY = sys.argv[sys.argv.index("--only") + 1].split(",") if "--only" in sys.argv[:cut] else None
 WORK = Path(os.environ["RUNNER_TEMP"]) / "기능 검사"
 shutil.rmtree(WORK, ignore_errors=True)
@@ -58,6 +62,7 @@ class App:
         self.seen = self.log.stat().st_size if self.log.is_file() else 0
         self.proc = subprocess.Popen(COMMAND, env=env, cwd=str(Path(COMMAND[-1]).parent))
         self.pid = self.proc.pid
+        self.buttons, self.stop_at = {}, {}
         if not win.wait_for(lambda: "entering event loop" in self.text(), 60):
             raise RuntimeError(f"app did not start: rc={self.proc.poll()} {self.text()[-800:]}")
         time.sleep(1.5)
@@ -71,6 +76,13 @@ class App:
     def overlays(self):
         sw, sh = screen()
         return [w for w in win.windows(self.pid) if w["rect"][2] - w["rect"][0] >= sw and w["rect"][3] - w["rect"][1] >= sh]
+
+    def click_tool(self, name):
+        if name not in self.buttons:
+            dock = win.wait_for(lambda: [w for w in win.windows(self.pid) if w["title"] == "싹싹캡처"], 5)
+            self.buttons = {c["name"]: (c["x"] + c["w"] // 2, c["y"] + c["h"] // 2) for c in win.controls(self.pid)
+                            if dock and c["type"] != "ControlType.Window"}
+        win.click(*self.buttons[name])
 
     def alive(self):
         return self.proc.poll() is None
@@ -112,7 +124,7 @@ class Stage:
 
 # ── 도우미 ──────────────────────────────────────────
 def grab():
-    with mss.mss() as s:
+    with mss.MSS() as s:
         shot = s.grab(s.monitors[1])
         return np.asarray(Image.frombytes("RGB", shot.size, shot.rgb))
 
@@ -184,8 +196,21 @@ def same(a, b):
     return "" if not bad else f"다른 픽셀 {bad}/{a.shape[0] * a.shape[1]}"
 
 
+def trigger(digit):
+    """Alt+숫자, 또는 같은 도크 단추."""
+    if DOCK:
+        win.wait_for(lambda: [w for w in win.windows(app.pid) if w["title"] == "싹싹캡처"], 10)
+        time.sleep(0.4)
+        app.click_tool(TOOLS[digit])
+    else:
+        win.press("alt", digit)
+
+
 def open_picker(*keys):
-    win.press(*keys)
+    if len(keys) == 2 and keys[0] == "alt":
+        trigger(keys[1])
+    else:
+        win.press(*keys)
     if not win.wait_for(app.overlays, 5):
         raise AssertionError(f"{'+'.join(keys)}: 고르는 화면이 뜨지 않음")
     time.sleep(0.4)
@@ -253,7 +278,7 @@ def first_run():
         if w["title"] and w["title"] != "싹싹캡처":
             win.close(w["hwnd"])
     time.sleep(0.5)
-    win.press("alt", "2")
+    trigger("2")
     path = app.home / ".ssakkimchi" / "settings.json"
     folder = win.wait_for(lambda: path.is_file() and json.loads(path.read_text("utf-8")).get("captures_dir"), 10)
     made = win.wait_for(lambda: list(Path(folder).glob("*_full_*.png")), 10) if folder else []
@@ -314,7 +339,7 @@ def full():
     with Stage("pattern", X, Y, W, H, PATTERN_PNG):
         before = app.files()
         clear_clipboard()
-        win.press("alt", "2")
+        trigger("2")
         path = new_file(before)
         time.sleep(0.3)
         got = load(path)
@@ -601,9 +626,16 @@ def record(keys, area, seconds, pattern_, wait=60):
     open_picker("alt", keys)
     win.drag(x, y, x + w - 1, y + h - 1)
     begun = time.time()
-    time.sleep(seconds)
+    win.move(5, 500)
+    if DOCK and area not in app.stop_at:
+        pill = win.wait_for(lambda: win.find_control(app.pid, "녹화 정지"), 15)
+        app.stop_at[area] = (pill["x"] + pill["w"] // 2, pill["y"] + pill["h"] // 2)
+    time.sleep(max(0.0, begun + seconds - time.time()))
     stopped = time.time()
-    win.press("alt", keys)
+    if DOCK:
+        win.click(*app.stop_at[area])
+    else:
+        win.press("alt", keys)
     path = new_file(before, pattern_, wait)
     if path is None:
         text = [line for line in app.text().splitlines() if "WARNING" in line or "ERROR" in line or "encoder" in line][-8:]
@@ -699,6 +731,8 @@ def crash():
 # ── 단축키 ──────────────────────────────────────────
 @feature("설정 창이 열려 있을 때 단축키")
 def modal():
+    if DOCK:
+        return None, "설치판에는 러너가 진짜 키를 보낼 수 없음"
     if not win.click_control(app.pid, "설정"):
         return False, "설정 단추를 찾지 못함"
     dlg = win.wait_for(lambda: next((w for w in win.windows(app.pid) if w["title"] not in ("", "싹싹캡처")), None), 5)
@@ -725,6 +759,8 @@ def modal():
 
 @feature("Alt를 누른 채 보안 화면에 다녀온 뒤 1만 눌렀을 때")
 def stuck_alt():
+    if DOCK:
+        return None, "설치판에는 러너가 진짜 키를 보낼 수 없음"
     u = win.user32
     for f in (u.CreateDesktopW, u.OpenInputDesktop, u.GetThreadDesktop):
         f.restype = wintypes.HANDLE
@@ -769,6 +805,8 @@ def quit_():
 @feature("바꾼 단축키와 PrtSc")
 def custom_keys():
     global app
+    if DOCK:
+        return None, "설치판에는 러너가 진짜 키를 보낼 수 없음"
     path = r"Control Panel\Keyboard"
 
     def route():
